@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc && vite build && node scripts/build-aireview.mjs",
-    "build:aireview": "vue-tsc && node scripts/build-aireview.mjs",
+    "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "ts-check": "npx tsc --noEmit && vue-tsc --noEmit"
   },
