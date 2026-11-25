@@ -3,6 +3,7 @@ import logging, os, traceback, json, shutil, uuid
 from rest_framework.views import APIView
 from django.http import JsonResponse
 from django.conf import settings
+from ai_review.llm import is_ollama_model
 from django.utils.timezone import now
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -125,8 +126,7 @@ class StudyCardView(APIView):
 
 
 class GetStudyByIdView(APIView):
-    # Uncomment the following line if authentication is required
-    # permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         try:
@@ -143,7 +143,7 @@ class GetStudyByIdView(APIView):
 
             # Query the Review model by ID
             try:
-                study_obj = Review.objects.get(id=int(pmid))
+                study_obj = Review.objects.get(id=int(pmid), user=request.user)
             except Review.DoesNotExist:
                 msg = f"Review with ID {pmid} not found."
                 logger.error(msg)
@@ -809,6 +809,9 @@ class LlmProcessView(APIView):
 
     def _estimate_cost(self, input_tokens, output_tokens, model_name):
         """Estimate cost based on token usage and model."""
+        if is_ollama_model(model_name):
+            # No per-token cloud API charge; hardware/electricity costs excluded.
+            return 0.0
         # Cost per 1000 tokens (in USD)
         pricing = {
             "gpt-4o": {"input": 0.0025, "output": 0.01},
@@ -1196,7 +1199,7 @@ class LlmProcessView(APIView):
         # Check for cached response
         cached_response = study.get(response_field)
         cached_version = study.get(version_field)
-        if cached_response is not None and cached_version == llm_version:
+        if isinstance(cached_response, str) and cached_response.strip() and cached_version == llm_version:
             # Return cached result with dummy metrics (or you could store metrics too)
             performance_metrics = {
                 "cached": True,

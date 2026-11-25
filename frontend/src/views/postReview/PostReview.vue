@@ -185,19 +185,14 @@
                           `${slotProps.data.pmid}_post_reviewer`
                         ]
                       "
-                      class="tw-leading-relaxed"
+                      class="tw-leading-relaxed tw-whitespace-pre-line"
                       :class="{
                         'tw-line-clamp-5':
                           !expandedAbstracts[
                             `${slotProps.data.pmid}_post_reviewer`
                           ],
                       }"
-                      v-html="
-                        slotProps.data.post_reviewer_response.replace(
-                          /\n/g,
-                          '<br>'
-                        )
-                      "
+                      v-text="slotProps.data.post_reviewer_response"
                     />
                     <div
                       v-else

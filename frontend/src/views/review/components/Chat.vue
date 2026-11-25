@@ -69,7 +69,7 @@
               v-else
               class="tw-p-3 tw-leading-relaxed tw-rounded-xl tw-shadow tw-w-fit tw-bg-primary-50"
             >
-              <p v-html="response.llmResponse.replace(/\n/g, '<br>')" />
+              <p class="tw-whitespace-pre-line" v-text="response.llmResponse" />
             </div>
           </div>
         </div>

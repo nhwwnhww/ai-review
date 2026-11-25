@@ -3,11 +3,12 @@ import json, logging, random
 from django.conf import settings
 from channels.generic.websocket import AsyncWebsocketConsumer
 from langchain_google_genai import GoogleGenerativeAI
-from langchain_openai import ChatOpenAI
+from ai_review.llm import create_chat_model
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from channels.db import database_sync_to_async
 
 # Logger
 logger = logging.getLogger(__name__)
@@ -19,7 +20,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
         """Accepts the WebSocket connection and initializes the LLM model."""
         self.user_id = self.scope['url_route']['kwargs']['user_id']
         self.review_id = self.scope['url_route']['kwargs']['review_id']
-        self.room_group_name = f'chat_{self.user_id}_{self.review_id}'
+        protocols = self.scope.get('subprotocols', [])
+        if len(protocols) != 2 or protocols[0] != 'aireview.chat' or not protocols[1].startswith('auth.'):
+            await self.close()
+            return
+        if not await self.can_access_review(protocols[1].removeprefix('auth.')):
+            await self.close()
+            return
 
         # Get study context info from query string using Django's built-in parser
         from urllib.parse import parse_qs
@@ -33,12 +40,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
         logger.info(f"[WebSocket Params] Page: {self.page_index}, Study: {self.study_index}")
 
         # Add the channel to the group
+        self.room_group_name = f'chat_{self.user_id}_{self.review_id}'
         await self.channel_layer.group_add(
             self.room_group_name,
             self.channel_name
         )
 
-        await self.accept()
+        await self.accept(subprotocol='aireview.chat')
 
         # Fetch context and LLM config from Review/study
         self.study_context, self.llm_config, self.study_pmid = await self.get_study_context(
@@ -51,14 +59,24 @@ class ChatConsumer(AsyncWebsocketConsumer):
         self.chat_session = await self.get_or_create_session()
 
         # Use LLM config from review
-        self.llm = ChatOpenAI(
-            model=self.llm_config.get("model_name", "gpt-4o"),
-            api_key=settings.OPENAI_API_KEY,
-            temperature=self.llm_config.get("temperature", 0),
-            max_tokens=self.llm_config.get("max_tokens", 2048),
-        )
+        self.llm = create_chat_model(self.llm_config)
 
         self.output_parser = StrOutputParser()
+
+    @database_sync_to_async
+    def can_access_review(self, token):
+        from rest_framework.authtoken.models import Token
+        from review.models import Review
+
+        if not self.user_id.isdecimal() or not self.review_id.isdecimal() or len(self.review_id) > 19:
+            return False
+        authenticated_token = Token.objects.select_related('user').filter(key=token).first()
+        if not authenticated_token or not authenticated_token.user.is_active:
+            return False
+        user_id = authenticated_token.user_id
+        return str(user_id) == self.user_id and Review.objects.filter(
+            pk=int(self.review_id), user_id=user_id
+        ).exists()
 
     @sync_to_async
     def get_study_context(self, review_id, user_id, page_index=None, study_index=None):
@@ -181,6 +199,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     async def disconnect(self, close_code):
         """Handles WebSocket disconnection."""
+        if not hasattr(self, 'room_group_name'):
+            return
         await self.channel_layer.group_discard(
             self.room_group_name,
             self.channel_name

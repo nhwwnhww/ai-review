@@ -5,10 +5,14 @@ import { IAccountAuthStore } from '@/types/auth'
 
 const TOKEN_KEY = import.meta.env.VITE_AUTH_TOKEN_KEY
 
+export function getAuthToken() {
+  return Cookies.get(TOKEN_KEY)
+}
+
 export function getTokenHeader(otherConfig = {}, otherHeaders = {}) {
   return {
     headers: {
-      Authorization: `Token ${Cookies.get(TOKEN_KEY)}`,
+      Authorization: `Token ${getAuthToken()}`,
       ...otherHeaders,
     },
     ...otherConfig,

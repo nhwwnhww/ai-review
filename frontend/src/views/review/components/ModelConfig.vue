@@ -91,6 +91,7 @@ import { useToast } from "@/composables/toast";
 import { State } from "@/types/reviewer";
 import { useLLMConfig } from "@/composables/llmConfig";
 import { useRoute } from "vue-router";
+import { DEFAULT_LLM_MODEL, LLM_MODELS } from "@/defaults/llm";
 
 const { showToast } = useToast();
 const route = useRoute();
@@ -102,7 +103,7 @@ const props = defineProps<{
 const { updateConfig } = useLLMConfig(ref(props.state), route);
 
 // Large Language Model
-const models = ref([{ label: "GPT-4o", value: "gpt-4o" }]);
+const models = ref(LLM_MODELS);
 const selectedModel = computed({
   get: () => {
     const matchingModel = models.value.find(
@@ -111,7 +112,7 @@ const selectedModel = computed({
     return matchingModel;
   },
   set: (value) => {
-    props.state.config.llm_parameters.model_name = value?.value || "gpt-4o";
+    props.state.config.llm_parameters.model_name = value?.value || DEFAULT_LLM_MODEL;
   },
 });
 

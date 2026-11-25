@@ -1,1 +1,16 @@
 .DS_Store
+
+# Local credentials and environment settings
+.env
+.env.*
+!.env.example
+*.pem
+*.ppk
+*.key
+
+# Runtime output and study data
+/logs/
+/user-corpus/
+*.log
+__pycache__/
+/backend/backend.tar.gz

@@ -1,6 +1,6 @@
 import { ref, nextTick, Ref } from "vue";
 import axios, { AxiosError } from "axios";
-import { getTokenHeader } from "@/utils/auth";
+import { getAuthToken, getTokenHeader } from "@/utils/auth";
 import { useToast } from "@/composables/toast";
 import { useError } from "@/composables/error";
 import { IDoc } from "@/types/reviewer";
@@ -46,6 +46,7 @@ export function useReview(
     task: "ask_ai" | "pico_extract" | "detail_reason"
   ) => {
     const responseKey = Date.now();
+    const studyIndex = state.value.studyIndex;
 
     if (
       state.value.coResponse.length > 0 &&
@@ -63,7 +64,14 @@ export function useReview(
       llmResponse: "",
     });
 
-    const result = await llmProcess(task);
+    let result: string;
+    try {
+      result = await llmProcess(task);
+    } catch (error) {
+      result = error instanceof AxiosError
+        ? getResponseErrorMessage(error).message
+        : error instanceof Error ? error.message : "Unable to get an AI response. Please retry.";
+    }
     const responseIndex = state.value.coResponse.findIndex(
       (item) => item.key === responseKey
     );
@@ -71,7 +79,7 @@ export function useReview(
     if (responseIndex !== -1) {
       state.value.coResponse[responseIndex] = {
         key: responseKey,
-        studyIndex: state.value.studyIndex,
+        studyIndex,
         task,
         isLoading: false,
         llmResponse: result,
@@ -94,11 +102,16 @@ export function useReview(
       formData.append("task", task);
 
       const result = await axios.post("review/llm_process", formData, headers);
-      return task === "pre"
+      const response = task === "pre"
         ? result.data.data.responses
         : result.data.data.llm_response;
+      if (task !== "pre" && (typeof response !== "string" || !response.trim())) {
+        throw new Error("The model returned an empty response. Please retry.");
+      }
+      return response;
     } catch (error) {
       handleError(error, "Cannot Process LLM");
+      throw error;
     }
   };
 
@@ -183,10 +196,17 @@ export function useReview(
 
   const chatClient = (inputMsg: string, studyIndex: number) => {
     try {
+      const token = getAuthToken();
+      if (!token) return;
       const userId = Number(accountAuthStore.id);
       const reviewId = Number(route.params.id);
-      const uri = `wss://aireview.ielab.io/api/ws/chat/${userId}/${reviewId}/?page_index=0&study_index=${studyIndex}`;
-      const websocket = new WebSocket(uri);
+      const uri = new URL(
+        `${import.meta.env.VITE_CHAT_BASE_URL || import.meta.env.VITE_API_BASE_URL || "/api"}/ws/chat/${userId}/${reviewId}/`,
+        window.location.origin
+      );
+      uri.protocol = uri.protocol === "https:" ? "wss:" : "ws:";
+      uri.search = new URLSearchParams({ page_index: "0", study_index: String(studyIndex) }).toString();
+      const websocket = new WebSocket(uri, ["aireview.chat", `auth.${token}`]);
       const responseKey = Date.now();
       let accumulatedResponse = "";
 

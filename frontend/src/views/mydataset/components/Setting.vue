@@ -276,6 +276,7 @@
           <template #optiongroup="slotProps">
             <div class="tw-flex tw-items-center tw-gap-2">
               <img
+                v-if="slotProps.option.label === 'OpenAI'"
                 :alt="slotProps.option.label"
                 :src="openai"
                 style="width: 18px"
@@ -367,6 +368,7 @@ import InputSwitch from "primevue/inputswitch";
 import Button from "primevue/button";
 
 import openai from "@/assets/icons/openai.png";
+import { LLM_MODELS } from "@/defaults/llm";
 
 import axios, { AxiosError } from "axios";
 import { getTokenHeader } from "@/utils/auth";
@@ -408,12 +410,16 @@ const high = ref(false);
 
 const pipelineBuilder = ref({ pre: true, co: true, post: true });
 
-const selectedModel = ref({ label: "GPT-4o", value: "gpt-4o" });
+const selectedModel = ref(LLM_MODELS[0]);
 const groupedModels = ref([
+  {
+    label: "Ollama (Local)",
+    items: LLM_MODELS.filter((model) => model.value !== "gpt-4o"),
+  },
   {
     img: "@/assets/icons/openai.png",
     label: "OpenAI",
-    items: [{ label: "GPT-4o", value: "gpt-4o" }],
+    items: LLM_MODELS.filter((model) => model.value === "gpt-4o"),
   },
 ]);
 
@@ -465,7 +471,7 @@ async function submit() {
     const body = {
       review_id: props.id,
       llm_parameters: JSON.stringify({
-        model_name: "gpt-4o",
+        model_name: selectedModel.value.value,
         temperature: 0,
         max_tokens: 2048,
         response_format: "text",
