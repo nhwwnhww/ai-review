@@ -31,6 +31,8 @@ AiReview is a flexible, open platform for accelerating systematic reviews with l
 
 ## Installation
 
+For local development on macOS, follow [Run AiReview on your Mac](docs/LOCAL_MAC.md). Start with `bash scripts/local.sh up`; it creates a local account and a synthetic two-page review.
+
 #### Prerequisites:
  [Docker](https://docs.docker.com/get-started/get-docker/) and [Docker Compose](https://docs.docker.com/compose/)
 
@@ -55,13 +57,13 @@ docker compose up -d
 
 ### Local Ollama Model
 
-Screening and chat support local models (`qwen3.5:9b`, `qwen2.5:7b-instruct`, and `qwen2.5:3b-instruct`) via Ollama's [OpenAI-compatible API](https://docs.ollama.com/api/openai-compatibility) alongside `gpt-4o`.
+Screening and chat support local models (`qwen3.5:4b`, `qwen2.5:7b-instruct`, and `qwen2.5:3b-instruct`) via Ollama's [OpenAI-compatible API](https://docs.ollama.com/api/openai-compatibility) alongside `gpt-4o`.
 
 Configure in `backend/src/.env` if needed:
 
 ```dotenv
 OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
-OLLAMA_MODEL=qwen3.5:9b
+OLLAMA_MODEL=qwen3.5:4b
 ```
 
 Use `http://localhost:11434/v1` when running the backend directly on the host instead of Docker. `OPENAI_API_KEY` is only required when selecting a cloud model.
@@ -69,7 +71,7 @@ Use `http://localhost:11434/v1` when running the backend directly on the host in
 To pull the default local model:
 
 ```bash
-ollama pull qwen3.5:9b
+ollama pull qwen3.5:4b
 ```
 
 Run tests and frontend build checks:

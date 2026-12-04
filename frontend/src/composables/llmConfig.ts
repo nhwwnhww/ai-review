@@ -10,6 +10,7 @@ import { RouteLocationNormalizedLoaded } from "vue-router";
 
 export function useLLMConfig(
   state: Ref<{
+    pageIndex: number;
     config: ILLMConfig;
     configLoading: boolean;
     pre: boolean;
@@ -137,8 +138,10 @@ export function useLLMConfig(
       };
       const formData = new FormData();
       formData.append("review_id", String(route.params.id));
-      formData.append("page_index", "0");
+      formData.append("page_index", String(state.value.pageIndex));
       formData.append("study_index", String(state.value.studyIndex));
+      const doc = state.value.docs[state.value.studyIndex];
+      if (doc) formData.append("pmid", doc.pmid);
       formData.append("task", task);
 
       const result = await axios.post("review/llm_process", formData, headers);

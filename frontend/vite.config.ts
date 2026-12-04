@@ -16,7 +16,7 @@ export default () => {
       proxy: {
         "/api": {
           // target: "https://aireview.ielab.io/api",
-          target: "http://localhost:8000/",
+          target: process.env.API_PROXY_TARGET || "http://localhost:8000/",
           changeOrigin: true,
           ws: true,
           rewrite: (path) => path.replace(/^\/api/, ""),

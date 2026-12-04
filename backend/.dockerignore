@@ -1,0 +1,6 @@
+src/.env*
+src/logs
+src/user-corpus
+**/__pycache__
+*.tar.gz
+.venv

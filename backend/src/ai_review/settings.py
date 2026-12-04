@@ -199,8 +199,8 @@ LOGGING = {
 }
 
 # Local storage coupus real path
-REAL_CORPUS_PATH = "/opt/temp-ai-review/user-corpus"
-MOUNT_CORPUS_PATH = "/app/backend/src/user-corpus"
+REAL_CORPUS_PATH = env("REAL_CORPUS_PATH", default="/opt/temp-ai-review/user-corpus")
+MOUNT_CORPUS_PATH = env("MOUNT_CORPUS_PATH", default="/app/backend/src/user-corpus")
 
 # Bypass external service
 BYPASS_EXTERNAL_SERVICE = env('BYPASS_EXTERNAL_SERVICE')
@@ -230,4 +230,4 @@ GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
 
 # Local model served by Ollama on the Docker Desktop host.
 OLLAMA_BASE_URL = env("OLLAMA_BASE_URL", default="http://host.docker.internal:11434/v1")
-OLLAMA_MODEL = env("OLLAMA_MODEL", default="qwen3.5:9b")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="qwen3.5:4b")

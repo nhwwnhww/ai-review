@@ -85,12 +85,21 @@ class ChatModelRoutingTests(SimpleTestCase):
         self.assertEqual(model.model_name, "qwen2.5:3b-instruct")
         self.assertEqual(model.openai_api_base, "http://host.docker.internal:11434/v1")
 
-    @override_settings(OLLAMA_MODEL="qwen3.5:9b", OPENAI_API_KEY="")
+    @override_settings(OLLAMA_MODEL="qwen3.5:4b", OPENAI_API_KEY="")
     def test_qwen35_default_uses_local_provider_without_thinking(self):
         model = self.build_model()
-        self.assertEqual(model.model_name, "qwen3.5:9b")
+        self.assertEqual(model.model_name, "qwen3.5:4b")
         self.assertEqual(model.openai_api_base, "http://host.docker.internal:11434/v1")
         self.assertEqual(model.reasoning_effort, "none")
+
+    @override_settings(OLLAMA_MODEL="custom-local-model", OPENAI_API_KEY="")
+    def test_qwen35_4b_stays_local_when_default_changes(self):
+        from review.views import LlmProcessView
+        model = self.build_model(model_name="qwen3.5:4b", max_tokens=64)
+        self.assertEqual(model.openai_api_base, "http://host.docker.internal:11434/v1")
+        self.assertEqual(model.openai_api_key.get_secret_value(), "ollama")
+        self.assertEqual(model.reasoning_effort, "none")
+        self.assertEqual(LlmProcessView()._estimate_cost(1000, 1000, "qwen3.5:4b"), 0)
 
     def test_local_model_has_no_cloud_api_cost(self):
         from review.views import LlmProcessView

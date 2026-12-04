@@ -33,7 +33,7 @@
           </div>
         </div>
         <div class="tw-flex tw-flex-col tw-gap-4 tw-px-4">
-          <div v-for="(doc, index) in state.docs" class="screening-card">
+          <div v-for="(doc, index) in state.docs" :key="doc.pmid" class="screening-card">
             <ScreeningCard
               class="tw-bg-slate-50 tw-w-full"
               :index="index"
@@ -47,15 +47,17 @@
               @ask-a-i="coProcess('ask_ai')"
               @update:visible-chat="updateVisibleChat"
               @update:study-index="updateStudyIndex"
-              @give-feedback="giveFeedback(state.studyIndex, $event)"
+              @give-feedback="giveFeedback(index, $event)"
             />
           </div>
         </div>
         <div class="tw-flex tw-items-center tw-justify-center tw-p-2">
           <Paginator
-            v-model:first="pageIndex"
+            :first="state.pageIndex"
+            @page="changePage($event.page)"
+            :disabled="state.docs.some(doc => doc.feedbackLoading)"
             :rows="1"
-            :totalRecords="1"
+            :totalRecords="state.totalPages"
             template="PrevPageLink CurrentPageReport NextPageLink"
             :pt="{
               root: 'tw-bg-transparent tw-p-0',
@@ -188,7 +190,7 @@ const route = useRoute();
 
 import { State } from "@/types/reviewer";
 import { DEFAULT_STATE } from "@/defaults/reviewer";
-const state = ref<State>(DEFAULT_STATE);
+const state = ref<State>(structuredClone(DEFAULT_STATE));
 
 import { canAskAI } from "@/utils/reviewer";
 
@@ -206,13 +208,15 @@ const {
 import { useLLMConfig } from "@/composables/llmConfig";
 const { init } = useLLMConfig(state, route);
 
-const pageIndex = ref(0);
-
-onMounted(async () => {
-  state.value.initLoading = true;
-  await init();
-  state.value.initLoading = false;
-});
+const changePage = async (pageIndex: number) => {
+  if (state.value.docs.some(doc => doc.feedbackLoading)) return;
+  setLoading(true);
+  try {
+    if (await getStudies(pageIndex)) await init();
+  } finally {
+    setLoading(false);
+  }
+};
 
 // --------------------------------
 
@@ -259,6 +263,7 @@ const updateReviewProgress = async (
     const body = {
       review_id: route.params.id,
       action,
+      page_index: state.value.pageIndex,
     };
 
     await axios.post("/review/review_progress", body, getTokenHeader());
@@ -288,7 +293,7 @@ const updateReviewProgress = async (
 onMounted(async () => {
   try {
     setLoading(true);
-    await getStudies();
+    if (await getStudies()) await init();
   } catch (error: unknown) {
     console.error(error);
 
@@ -301,6 +306,7 @@ onMounted(async () => {
       showToast("error", "Cannot Fetch Stufies", "An unknown error occurred");
     }
   } finally {
+    state.value.initLoading = false;
     setLoading(false);
   }
 });

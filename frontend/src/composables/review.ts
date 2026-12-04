@@ -10,6 +10,9 @@ import { accountAuthStore } from "@/stores/auth";
 
 export function useReview(
   state: Ref<{
+    pageIndex: number;
+    totalPages: number;
+    feedbackCounts: { total: number; screened: number };
     datasetName: string;
     docs: IDoc[];
     studyIndex: number;
@@ -24,7 +27,7 @@ export function useReview(
   const route = useRoute();
   const previousStudyIndex = ref<number>(-1);
 
-  const getStudies = async () => {
+  const getStudies = async (pageIndex?: number) => {
     try {
       const headers = {
         "Content-Type": "multipart/form-data",
@@ -32,13 +35,22 @@ export function useReview(
       };
       const formData = new FormData();
       formData.append("review_id", String(route.params.id));
-      formData.append("page_index", "0");
+      if (pageIndex !== undefined) formData.append("page_index", String(pageIndex));
 
       const result = await axios.post("review/study_cards", formData, headers);
       state.value.datasetName = result.data.data.dataset_name;
       state.value.docs = result.data.data.studies;
+      state.value.pageIndex = result.data.data.pagination.current_page;
+      state.value.totalPages = result.data.data.pagination.total_pages;
+      state.value.feedbackCounts = result.data.data.feedback_counts;
+      state.value.studyIndex = 0;
+      state.value.coResponse = [];
+      state.value.preResponse = [];
+      previousStudyIndex.value = -1;
+      return true;
     } catch (error) {
       handleError(error, "Cannot Fetch Review Data");
+      return false;
     }
   };
 
@@ -97,8 +109,10 @@ export function useReview(
       };
       const formData = new FormData();
       formData.append("review_id", String(route.params.id));
-      formData.append("page_index", "0");
+      formData.append("page_index", String(state.value.pageIndex));
       formData.append("study_index", String(state.value.studyIndex));
+      const doc = state.value.docs[state.value.studyIndex];
+      if (doc) formData.append("pmid", doc.pmid);
       formData.append("task", task);
 
       const result = await axios.post("review/llm_process", formData, headers);
@@ -119,20 +133,25 @@ export function useReview(
     studyIndex: number,
     userFeedback: "include" | "exclude" | null
   ) => {
+    const doc = state.value.docs[studyIndex];
+    if (!doc || doc.feedbackLoading) return;
     try {
       const body = {
         review_id: String(route.params.id),
-        page_index: 0,
+        pmid: doc.pmid,
+        page_index: state.value.pageIndex,
         study_index: studyIndex,
         feedback: userFeedback,
       };
 
-      state.value.docs[studyIndex].feedbackLoading = true;
+      doc.feedbackLoading = true;
 
       await axios.post("/review/user_feedback", body, getTokenHeader());
 
       // Update the local state to reflect the feedback
-      state.value.docs[studyIndex].user_feedback = userFeedback;
+      if (!doc.user_feedback && userFeedback) state.value.feedbackCounts.screened += 1;
+      if (doc.user_feedback && !userFeedback) state.value.feedbackCounts.screened -= 1;
+      doc.user_feedback = userFeedback;
 
       showToast(
         "success",
@@ -141,7 +160,7 @@ export function useReview(
     } catch (error) {
       handleError(error, "Cannot Give Feedback");
     } finally {
-      state.value.docs[studyIndex].feedbackLoading = false;
+      doc.feedbackLoading = false;
     }
   };
 
@@ -189,7 +208,8 @@ export function useReview(
 
   const isAllFeedbackTrue = (): boolean => {
     return (
-      state.value.docs.every((doc) => !!doc.user_feedback) &&
+      state.value.feedbackCounts.total > 0 &&
+      state.value.feedbackCounts.screened === state.value.feedbackCounts.total &&
       state.value.docs.every((doc) => !doc.feedbackLoading)
     );
   };
@@ -205,7 +225,7 @@ export function useReview(
         window.location.origin
       );
       uri.protocol = uri.protocol === "https:" ? "wss:" : "ws:";
-      uri.search = new URLSearchParams({ page_index: "0", study_index: String(studyIndex) }).toString();
+      uri.search = new URLSearchParams({ page_index: String(state.value.pageIndex), study_index: String(studyIndex) }).toString();
       const websocket = new WebSocket(uri, ["aireview.chat", `auth.${token}`]);
       const responseKey = Date.now();
       let accumulatedResponse = "";
