@@ -66,7 +66,18 @@ OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
 OLLAMA_MODEL=qwen3.5:4b
 ```
 
-Use `http://localhost:11434/v1` when running the backend directly on the host instead of Docker. `OPENAI_API_KEY` is only required when selecting a cloud model.
+Use `http://localhost:11434/v1` when running the backend directly on the host instead of Docker. `OPENAI_API_KEY` or `GEMINI_API_KEY` is only required when selecting the corresponding cloud model.
+
+### Google Gemini API (Google AI Studio)
+
+Screening and chat also support Google Gemini models (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`) via the official `google-genai` Python SDK.
+
+1. Sign in to [Google AI Studio](https://aistudio.google.com/) with your primary **Google AI Pro** account and claim your **$10/month API credit** ("Claim free API credits" in the sidebar, linked to a Google Cloud Billing account).
+2. Create a paid-tier API key on that billed project in AI Studio and add it to `backend/src/.env`:
+
+```dotenv
+GEMINI_API_KEY=your_gemini_api_key_here
+```
 
 To pull the default local model:
 

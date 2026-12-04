@@ -414,12 +414,16 @@ const selectedModel = ref(LLM_MODELS[0]);
 const groupedModels = ref([
   {
     label: "Ollama (Local)",
-    items: LLM_MODELS.filter((model) => model.value !== "gpt-4o"),
+    items: LLM_MODELS.filter((model) => model.provider === "ollama"),
+  },
+  {
+    label: "Google Gemini",
+    items: LLM_MODELS.filter((model) => model.provider === "gemini"),
   },
   {
     img: "@/assets/icons/openai.png",
     label: "OpenAI",
-    items: LLM_MODELS.filter((model) => model.value === "gpt-4o"),
+    items: LLM_MODELS.filter((model) => model.provider === "openai"),
   },
 ]);
 
