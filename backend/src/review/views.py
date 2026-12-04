@@ -815,7 +815,12 @@ class LlmProcessView(APIView):
         # Cost per 1000 tokens (in USD)
         pricing = {
             "gpt-4o": {"input": 0.0025, "output": 0.01},
-            "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015}
+            "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015},
+            "gemini-3.5-flash-lite": {"input": 0.0003, "output": 0.0025},
+            "gemini-3.8-flash": {"input": 0.00075, "output": 0.00375},
+            "gemini-4-hydrogen": {"input": 0.0015, "output": 0.0075},
+            "gemini-4-neon": {"input": 0.003, "output": 0.015},
+            "gemini-4-carbon": {"input": 0.004, "output": 0.02},
         }
 
         # Get pricing for model or use gpt-3.5-turbo pricing as fallback
