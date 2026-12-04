@@ -109,7 +109,11 @@ const selectedModel = computed({
     const matchingModel = models.value.find(
       (model) => model.value === props.state.config.llm_parameters.model_name
     );
-    return matchingModel;
+    return (
+      matchingModel ||
+      models.value.find((model) => model.value === DEFAULT_LLM_MODEL) ||
+      models.value[0]
+    );
   },
   set: (value) => {
     props.state.config.llm_parameters.model_name = value?.value || DEFAULT_LLM_MODEL;
