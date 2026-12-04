@@ -7,7 +7,80 @@
       </div>
     </template>
 
-    <div class="tw-flex tw-flex-col tw-gap-4">
+    <div class="tw-flex tw-flex-col tw-gap-3">
+      <Panel :pt="{ header: 'tw-p-3', content: 'tw-px-4 tw-pb-3 tw-pt-1' }">
+        <template #header>
+          <div class="tw-flex tw-items-center tw-gap-2">
+            <p class="tw-font-bold">AI Model</p>
+            <i
+              v-tooltip.top="{
+                value:
+                  'Choose which AI model powers your screening and chat assistance',
+                pt: {
+                  root: 'tw-max-w-none',
+                  text: 'tw-text-sm',
+                },
+              }"
+              class="pi pi-info-circle"
+            />
+          </div>
+        </template>
+        <div class="tw-flex tw-items-center tw-gap-3">
+          <div
+            class="tw-rounded border tw-px-3 tw-py-2.5 tw-flex tw-items-center tw-gap-2 tw-shrink-0"
+          >
+            <small class="tw-font-medium">Current Model:</small>
+            <Tag :value="selectedProviderLabel" />
+          </div>
+          <Dropdown
+            v-model="selectedModel"
+            :options="groupedModels"
+            optionLabel="label"
+            optionGroupLabel="label"
+            optionGroupChildren="items"
+            placeholder="Select a model"
+            class="tw-flex-1 tw-min-w-0"
+          >
+            <template #value="slotProps">
+              <div
+                v-if="slotProps.value"
+                class="tw-flex tw-items-center tw-gap-2"
+              >
+                <i class="pi pi-check tw-text-primary-500 tw-text-xs" />
+                <span class="tw-truncate">{{ slotProps.value.label }}</span>
+              </div>
+              <span v-else>{{ slotProps.placeholder }}</span>
+            </template>
+            <template #optiongroup="slotProps">
+              <div class="tw-flex tw-items-center tw-gap-2">
+                <i
+                  v-if="slotProps.option.label === 'Google Gemini'"
+                  class="pi pi-google tw-text-primary-500"
+                />
+                <img
+                  v-else-if="slotProps.option.label === 'OpenAI'"
+                  :alt="slotProps.option.label"
+                  :src="openai"
+                  style="width: 18px"
+                />
+                <i v-else class="pi pi-server tw-text-slate-500" />
+                <div>{{ slotProps.option.label }}</div>
+              </div>
+            </template>
+            <template #option="slotProps">
+              <div
+                class="tw-flex tw-items-center tw-justify-between tw-w-full tw-gap-2"
+              >
+                <span>{{ slotProps.option.label }}</span>
+                <i
+                  v-if="selectedModel?.value === slotProps.option.value"
+                  class="pi pi-check tw-text-primary-500 tw-text-xs"
+                />
+              </div>
+            </template>
+          </Dropdown>
+        </div>
+      </Panel>
       <Panel :pt="{ header: 'tw-p-3' }">
         <template #header>
           <div class="tw-flex tw-items-center tw-gap-2">
@@ -44,7 +117,7 @@
                 },
               }"
               @click="updatePipelineBuilder('pre')"
-              class="tw-cursor-pointer tw-py-8 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
+              class="tw-cursor-pointer tw-py-5 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
               :class="{
                 'tw-bg-blue-50 tw-border-blue-300 !tw-opacity-100 tw-shadow':
                   pipelineBuilder.pre,
@@ -74,7 +147,7 @@
                 },
               }"
               @click="updatePipelineBuilder('co')"
-              class="tw-cursor-pointer tw-py-8 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
+              class="tw-cursor-pointer tw-py-5 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
               :class="{
                 'tw-bg-green-50 tw-border-green-300 !tw-opacity-100 tw-shadow':
                   pipelineBuilder.co,
@@ -104,7 +177,7 @@
                 },
               }"
               @click="updatePipelineBuilder('post')"
-              class="tw-cursor-pointer tw-py-8 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
+              class="tw-cursor-pointer tw-py-5 tw-rounded-md border tw-items-center tw-w-full tw-flex tw-flex-col"
               :class="{
                 'tw-bg-purple-50 tw-border-purple-300 !tw-opacity-100 tw-shadow':
                   pipelineBuilder.post,
@@ -263,29 +336,6 @@
           </Panel>
         </div>
       </Panel>
-      <Panel header="AI Model" :pt="{ header: 'tw-p-3' }">
-        <Dropdown
-          v-model="selectedModel"
-          :options="groupedModels"
-          optionLabel="label"
-          optionGroupLabel="label"
-          optionGroupChildren="items"
-          placeholder="Select a model"
-          class="tw-w-full"
-        >
-          <template #optiongroup="slotProps">
-            <div class="tw-flex tw-items-center tw-gap-2">
-              <img
-                v-if="slotProps.option.label === 'OpenAI'"
-                :alt="slotProps.option.label"
-                :src="openai"
-                style="width: 18px"
-              />
-              <div>{{ slotProps.option.label }}</div>
-            </div>
-          </template>
-        </Dropdown>
-      </Panel>
       <Panel header="AI Prompts" :pt="{ header: 'tw-p-3' }">
         <div
           class="tw-rounded border tw-p-3 tw-mb-3 tw-flex tw-items-center tw-gap-2"
@@ -368,7 +418,7 @@ import InputSwitch from "primevue/inputswitch";
 import Button from "primevue/button";
 
 import openai from "@/assets/icons/openai.png";
-import { LLM_MODELS } from "@/defaults/llm";
+import { DEFAULT_LLM_MODEL, LLM_MODELS } from "@/defaults/llm";
 
 import axios, { AxiosError } from "axios";
 import { getTokenHeader } from "@/utils/auth";
@@ -410,15 +460,23 @@ const high = ref(false);
 
 const pipelineBuilder = ref({ pre: true, co: true, post: true });
 
-const selectedModel = ref(LLM_MODELS[0]);
+const selectedModel = ref(
+  LLM_MODELS.find((model) => model.value === DEFAULT_LLM_MODEL) || LLM_MODELS[0]
+);
+const selectedProviderLabel = computed(() => {
+  const provider = selectedModel.value?.provider;
+  if (provider === "gemini") return "Google Gemini";
+  if (provider === "openai") return "OpenAI";
+  return "Ollama (Local)";
+});
 const groupedModels = ref([
-  {
-    label: "Ollama (Local)",
-    items: LLM_MODELS.filter((model) => model.provider === "ollama"),
-  },
   {
     label: "Google Gemini",
     items: LLM_MODELS.filter((model) => model.provider === "gemini"),
+  },
+  {
+    label: "Ollama (Local)",
+    items: LLM_MODELS.filter((model) => model.provider === "ollama"),
   },
   {
     img: "@/assets/icons/openai.png",
@@ -475,7 +533,7 @@ async function submit() {
     const body = {
       review_id: props.id,
       llm_parameters: JSON.stringify({
-        model_name: selectedModel.value.value,
+        model_name: selectedModel.value?.value || DEFAULT_LLM_MODEL,
         temperature: 0,
         max_tokens: 2048,
         response_format: "text",
