@@ -179,20 +179,14 @@
                     "
                     class="tw-flex tw-flex-col tw-justify-center tw-items-center tw-gap-2 tw-my-2"
                   >
-                    <p
+                    <div
                       v-if="
                         expandedAbstracts[
                           `${slotProps.data.pmid}_post_reviewer`
                         ]
                       "
-                      class="tw-leading-relaxed tw-whitespace-pre-line"
-                      :class="{
-                        'tw-line-clamp-5':
-                          !expandedAbstracts[
-                            `${slotProps.data.pmid}_post_reviewer`
-                          ],
-                      }"
-                      v-text="slotProps.data.post_reviewer_response"
+                      class="ai-markdown tw-leading-relaxed tw-text-left tw-w-full"
+                      v-html="renderMarkdown(slotProps.data.post_reviewer_response)"
                     />
                     <div
                       v-else
@@ -323,6 +317,7 @@ const state = ref<State>(DEFAULT_STATE);
 const selectedStudies = ref();
 
 import { toTitleCase } from "@/utils/string";
+import { renderMarkdown } from "@/utils/markdown";
 
 import { useReview } from "@/composables/review";
 const { coProcess, updateVisibleChat, chatClient } = useReview(state);
