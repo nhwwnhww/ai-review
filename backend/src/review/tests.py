@@ -172,19 +172,86 @@ class ScreeningFlowTests(SimpleTestCase):
                 self.assertNotIn('PMID- 1', data['export_content'])
 
     def test_results_without_export_return_assessments(self):
-        for view, screening_status in (
-            (ResultsCheckingPauseView, 'paused'),
-            (ResultsCheckingFinalView, 'finished'),
-        ):
-            with self.subTest(status=screening_status):
-                review = self.make_review()
-                review.screening_status = screening_status
-                with patch('review.views.Review.objects.get', return_value=review):
-                    response = self.request(view, {'review_id': 1, 'export': False})
-                self.assertEqual(response.status_code, 200)
-                data = json.loads(response.content)['data']
-                self.assertEqual(data['studies'][1]['assessment'], 'unjudged')
-                self.assertNotIn('export_content', data)
+        for structure in ('page_based', 'study_centric'):
+            for view, screening_status in (
+                (ResultsCheckingPauseView, 'paused'),
+                (ResultsCheckingFinalView, 'finished'),
+            ):
+                with self.subTest(structure=structure, status=screening_status):
+                    review = self.make_review(structure)
+                    review.screening_status = screening_status
+                    with patch('review.views.Review.objects.get', return_value=review):
+                        response = self.request(view, {'review_id': 1, 'export': False})
+                    self.assertEqual(response.status_code, 200)
+                    data = json.loads(response.content)['data']
+                    self.assertEqual(len(data['studies']), 2)
+                    self.assertEqual(data['studies'][0]['assessment'], 'include')
+                    self.assertEqual(data['studies'][1]['assessment'], 'unjudged')
+                    self.assertNotIn('export_content', data)
+
+    def test_study_centric_results_and_export_respect_pagination_and_sorting(self):
+        with TemporaryDirectory() as corpus_dir:
+            source = Path(corpus_dir) / 'source.nbib'
+            source.write_text(''.join(f"PMID- {i}\nTI  - Study {i}\n\n" for i in range(4)))
+
+            # Paused at page 1 with 2 studies per page and alphabetic sorting
+            paused_review = self.make_review('study_centric', ('include', 'exclude', 'include', None))
+            titles = ['Delta', 'Alpha', 'Charlie', 'Bravo']
+            for study, title in zip(paused_review.screening_pages['studies'], titles):
+                study['title'] = title
+            paused_review.screening_status = 'paused'
+            paused_review.current_screening_page = 1
+            paused_review.show_docs_per_page = 2
+            paused_review.ranking_method = 'alphabetic'
+            paused_review.sorting_config = {'sort_direction': 'asc'}
+            paused_review.corpus = SimpleNamespace(id=1)
+
+            with override_settings(MOUNT_CORPUS_PATH=corpus_dir), patch(
+                'review.views.Review.objects.get', return_value=paused_review,
+            ), patch('review.views.get_uploaded_file_path', return_value=str(source)):
+                pause_resp = self.request(ResultsCheckingPauseView, {
+                    'review_id': 1, 'export': True, 'filter_type': 'all',
+                })
+
+            self.assertEqual(pause_resp.status_code, 200)
+            pause_data = json.loads(pause_resp.content)['data']
+            # Sorted alphabetically: Alpha (pmid 1, exclude), Bravo (pmid 3, unjudged)
+            self.assertEqual([s['pmid'] for s in pause_data['studies']], ['1', '3'])
+            self.assertEqual([s['assessment'] for s in pause_data['studies']], ['exclude', 'unjudged'])
+            self.assertEqual(pause_data['filter_counts'], {
+                'all': 2, 'include': 0, 'exclude': 1, 'unjudged': 1,
+            })
+            self.assertIn('PMID- 1', pause_data['export_content'])
+            self.assertIn('PMID- 3', pause_data['export_content'])
+            self.assertNotIn('PMID- 0', pause_data['export_content'])
+            self.assertNotIn('PMID- 2', pause_data['export_content'])
+
+            # Finished returns all 4 studies and exports matching records
+            final_review = self.make_review('study_centric', ('include', 'exclude', 'include', 'exclude'))
+            final_review.screening_status = 'finished'
+            final_review.show_docs_per_page = 2
+            final_review.corpus = SimpleNamespace(id=1)
+
+            with override_settings(MOUNT_CORPUS_PATH=corpus_dir), patch(
+                'review.views.Review.objects.get', return_value=final_review,
+            ), patch('review.views.get_uploaded_file_path', return_value=str(source)):
+                final_resp = self.request(ResultsCheckingFinalView, {
+                    'review_id': 1, 'export': True, 'filter_type': 'include',
+                })
+
+            self.assertEqual(final_resp.status_code, 200)
+            final_data = json.loads(final_resp.content)['data']
+            self.assertEqual([s['pmid'] for s in final_data['studies']], ['0', '1', '2', '3'])
+            self.assertEqual(final_data['filter_counts'], {
+                'all': 4, 'include': 2, 'exclude': 2, 'unjudged': 0,
+            })
+            self.assertEqual(final_data['statistics']['total_studies'], 4)
+            self.assertEqual(final_data['statistics']['included'], 2)
+            self.assertEqual(final_data['statistics']['inclusion_rate'], '50.0%')
+            self.assertIn('PMID- 0', final_data['export_content'])
+            self.assertIn('PMID- 2', final_data['export_content'])
+            self.assertNotIn('PMID- 1', final_data['export_content'])
+            self.assertNotIn('PMID- 3', final_data['export_content'])
 
 
 class CorpusUploadAndRisParsingTests(SimpleTestCase):

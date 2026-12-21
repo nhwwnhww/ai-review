@@ -2112,6 +2112,32 @@ class UpdateSortingView(APIView):
             )
 
 
+def _get_results_studies(review_obj, up_to_current_page=False):
+    """Return studies for results/export views across page_based and study_centric structures."""
+    screening_pages = review_obj.screening_pages or {}
+
+    if review_obj.structure_type == 'page_based':
+        pages = screening_pages.get('pages', [])
+        if up_to_current_page:
+            current_page = review_obj.current_screening_page or 1
+            pages = pages[:min(current_page, len(pages))]
+        return [study for page in pages for study in page.get('studies', [])]
+
+    studies = screening_pages.get('studies', [])
+    sorting_config = getattr(review_obj, 'sorting_config', None) or {}
+    sorted_studies = sort_studies(
+        studies,
+        getattr(review_obj, 'ranking_method', 'original') or 'original',
+        sorting_config.get('sort_direction', 'asc'),
+        sorting_config.get('sort_field'),
+    )
+    if up_to_current_page:
+        current_page = review_obj.current_screening_page or 1
+        page_size = getattr(review_obj, 'show_docs_per_page', None) or 5
+        return sorted_studies[:max(0, current_page) * page_size]
+    return sorted_studies
+
+
 class ResultsCheckingPauseView(APIView):
     """API endpoint to get results data for the pause page view."""
     permission_classes = [IsAuthenticated]
@@ -2151,21 +2177,15 @@ class ResultsCheckingPauseView(APIView):
 
             # Get all studies up to the current page
             studies_data = []
-            screening_pages = review_obj.screening_pages
-            current_page = review_obj.current_screening_page or 1
-
-            # Process all pages up to the current page
-            for page_idx in range(min(current_page, len(screening_pages.get('pages', [])))):
-                page = screening_pages['pages'][page_idx]
-                for study in page.get('studies', []):
-                    study_data = {
-                        'order': len(studies_data) + 1,
-                        'pmid': study.get('pmid', ''),
-                        'title': study.get('title', ''),
-                        'abstract': study.get('abstract', ''),
-                        'assessment': study.get('user_feedback') or 'unjudged'
-                    }
-                    studies_data.append(study_data)
+            for study in _get_results_studies(review_obj, up_to_current_page=True):
+                study_data = {
+                    'order': len(studies_data) + 1,
+                    'pmid': study.get('pmid', ''),
+                    'title': study.get('title', ''),
+                    'abstract': study.get('abstract', ''),
+                    'assessment': study.get('user_feedback') or 'unjudged'
+                }
+                studies_data.append(study_data)
 
             # If export is requested, generate NBIB file
             export_url = None
@@ -2345,21 +2365,17 @@ class ResultsCheckingFinalView(APIView):
             if review_obj.screening_status != 'finished':
                 raise ValueError("This API endpoint is only for completed reviews")
 
-            # Get all studies from all pages
+            # Get all studies across the review
             studies_data = []
-            screening_pages = review_obj.screening_pages
-
-            # Process all pages
-            for page in screening_pages.get('pages', []):
-                for study in page.get('studies', []):
-                    study_data = {
-                        'order': len(studies_data) + 1,
-                        'pmid': study.get('pmid', ''),
-                        'title': study.get('title', ''),
-                        'abstract': study.get('abstract', ''),
-                        'assessment': study.get('user_feedback') or 'unjudged'
-                    }
-                    studies_data.append(study_data)
+            for study in _get_results_studies(review_obj, up_to_current_page=False):
+                study_data = {
+                    'order': len(studies_data) + 1,
+                    'pmid': study.get('pmid', ''),
+                    'title': study.get('title', ''),
+                    'abstract': study.get('abstract', ''),
+                    'assessment': study.get('user_feedback') or 'unjudged'
+                }
+                studies_data.append(study_data)
 
             # If export is requested, generate NBIB file
             export_url = None
