@@ -225,7 +225,15 @@ export function useReview(
         window.location.origin
       );
       uri.protocol = uri.protocol === "https:" ? "wss:" : "ws:";
-      uri.search = new URLSearchParams({ page_index: String(state.value.pageIndex), study_index: String(studyIndex) }).toString();
+      const doc = state.value.docs[studyIndex];
+      const params = new URLSearchParams({
+        page_index: String(state.value.pageIndex),
+        study_index: String(studyIndex),
+      });
+      if (doc?.pmid !== undefined && doc?.pmid !== null && String(doc.pmid).length > 0) {
+        params.set("pmid", String(doc.pmid));
+      }
+      uri.search = params.toString();
       const websocket = new WebSocket(uri, ["aireview.chat", `auth.${token}`]);
       const responseKey = Date.now();
       let accumulatedResponse = "";

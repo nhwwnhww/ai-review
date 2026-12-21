@@ -36,8 +36,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
         # parse_qs returns lists, so we get the first value of each parameter
         self.page_index = int(query_params.get('page_index', [0])[0]) if query_params.get('page_index') else None
         self.study_index = int(query_params.get('study_index', [0])[0]) if query_params.get('study_index') else None
+        self.requested_pmid = query_params.get('pmid', [None])[0] or None
 
-        logger.info(f"[WebSocket Params] Page: {self.page_index}, Study: {self.study_index}")
+        logger.info(f"[WebSocket Params] Page: {self.page_index}, Study: {self.study_index}, PMID: {self.requested_pmid}")
 
         # Add the channel to the group
         self.room_group_name = f'chat_{self.user_id}_{self.review_id}'
@@ -50,7 +51,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         # Fetch context and LLM config from Review/study
         self.study_context, self.llm_config, self.study_pmid = await self.get_study_context(
-            self.review_id, self.user_id, self.page_index, self.study_index
+            self.review_id, self.user_id, self.page_index, self.study_index, self.requested_pmid
         )
 
         logger.info(f"[Chat Session] User: {self.user_id}, Review: {self.review_id}, PMID: {self.study_pmid}")
@@ -79,31 +80,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @sync_to_async
-    def get_study_context(self, review_id, user_id, page_index=None, study_index=None):
+    def get_study_context(self, review_id, user_id, page_index=None, study_index=None, pmid=None):
         from review.models import Review
+        from review.utils import get_paginated_studies
         review = Review.objects.get(id=review_id, user_id=user_id)
         study_pmid = None
         study = {}
         context = {}
+        screening_pages = review.screening_pages or {}
 
         # Extract study data based on structure type
         if review.structure_type == "page_based" and page_index is not None and study_index is not None:
             try:
-                study = review.screening_pages["pages"][page_index]["studies"][study_index]
+                study = screening_pages["pages"][page_index]["studies"][study_index]
                 study_pmid = study.get("pmid")
             except (KeyError, IndexError):
                 logger.error(f"Study not found at page {page_index}, study {study_index}")
 
-        elif review.structure_type == "study_centric" and page_index is not None:
-            # For study_centric, use page_index as direct study index in the studies array
-            try:
-                study = review.screening_pages["studies"][page_index]
-                study_pmid = study.get("pmid")
-            except (KeyError, IndexError):
-                logger.error(f"Study not found at index {page_index} in study_centric structure")
+        elif review.structure_type == "study_centric":
+            studies = screening_pages.get("studies", [])
+            if pmid is not None:
+                matched = next((s for s in studies if str(s.get("pmid")) == str(pmid)), None)
+                if matched is not None:
+                    study = matched
+                    study_pmid = study.get("pmid")
+                else:
+                    logger.error(f"Study with PMID {pmid} not found in study_centric structure")
+            elif page_index is not None and study_index is not None:
+                try:
+                    page_data = get_paginated_studies(review, page_index)
+                    study = page_data["studies"][study_index]
+                    study_pmid = study.get("pmid")
+                except (KeyError, IndexError):
+                    logger.error(f"Study not found at page {page_index}, study {study_index} in study_centric structure")
+            elif page_index is not None:
+                try:
+                    study = studies[page_index]
+                    study_pmid = study.get("pmid")
+                except IndexError:
+                    logger.error(f"Study not found at index {page_index} in study_centric structure")
+            else:
+                logger.error(
+                    f"Invalid parameters: structure={review.structure_type}, page_index={page_index}, study_index={study_index}, pmid={pmid}")
         else:
             logger.error(
-                f"Invalid parameters: structure={review.structure_type}, page_index={page_index}, study_index={study_index}")
+                f"Invalid parameters: structure={review.structure_type}, page_index={page_index}, study_index={study_index}, pmid={pmid}")
 
         # Collect context fields if they exist
         for field in ["ask_ai_response", "detailed_reasoning", "pico_extraction", "post_response", "user_feedback"]:
@@ -224,7 +245,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
             # Always fetch the latest context and LLM config from DB before each LLM call
             self.study_context, self.llm_config, self.study_pmid = await self.get_study_context(
-                self.review_id, self.user_id, self.page_index, self.study_index
+                self.review_id, self.user_id, self.page_index, self.study_index, self.requested_pmid
             )
 
             # Determine which prompt to use based on existing responses
