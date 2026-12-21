@@ -69,6 +69,20 @@ def review_feedback_counts(review_obj):
     }
 
 
+def _normalize_pmid(pmid):
+    """Normalize a PMID value to a stripped string for type-safe comparisons."""
+    if pmid is None:
+        return None
+    normalized = str(pmid).strip()
+    return normalized if normalized else None
+
+
+def _pmid_matches(study_pmid, target_pmid):
+    normalized_study = _normalize_pmid(study_pmid)
+    normalized_target = _normalize_pmid(target_pmid)
+    return normalized_study is not None and normalized_study == normalized_target
+
+
 class StudyCardView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -675,12 +689,12 @@ class LlmProcessView(APIView):
 
             else:  # structure_type == 'study_centric'
                 # We need pmid for study-centric
-                if not pmid:
+                if _normalize_pmid(pmid) is None:
                     raise ValueError("pmid is required for study-centric structure")
 
-                # Find the study by PMID
+                # Find the study by PMID (normalize types because NBIB PMIDs may be numeric)
                 studies = review_obj.screening_pages.get("studies", [])
-                study = next((s for s in studies if s.get("pmid") == pmid), None)
+                study = next((s for s in studies if _pmid_matches(s.get("pmid"), pmid)), None)
 
                 if not study:
                     raise ValueError(f"Study with PMID {pmid} not found")
@@ -1306,9 +1320,9 @@ class LlmProcessView(APIView):
         studies = review_obj.screening_pages.get("studies", [])
         pmid = study.get("pmid")
 
-        # Find the study by PMID
+        # Find the study by PMID (type-safe across int/str PMIDs)
         for i, s in enumerate(studies):
-            if s.get("pmid") == pmid:
+            if _pmid_matches(s.get("pmid"), pmid):
                 # Update the appropriate field based on task
                 if task == 'pre':
                     studies[i]["pre_response"] = llm_response.content
@@ -1527,15 +1541,15 @@ class UserFeedbackView(APIView):
         pmid = data.get('pmid')
         feedback = data.get('feedback')
 
-        if not pmid:
+        if _normalize_pmid(pmid) is None:
             raise ValueError("Missing required field: 'pmid'")
 
-        # Find and update the study
+        # Find and update the study (type-safe across int/str PMIDs)
         studies = review_obj.screening_pages.get("studies", [])
         study_found = False
 
         for i, study in enumerate(studies):
-            if study.get("pmid") == pmid:
+            if _pmid_matches(study.get("pmid"), pmid):
                 # Store the previous feedback
                 prev_feedback = study.get("user_feedback")
 
@@ -1549,7 +1563,7 @@ class UserFeedbackView(APIView):
                 studies[i]["feedback_updated_at"] = now
 
                 # Update include/exclude lists
-                self._update_inclusion_lists(review_obj, pmid, prev_feedback, feedback)
+                self._update_inclusion_lists(review_obj, study.get("pmid"), prev_feedback, feedback)
 
                 study_found = True
                 break
@@ -1636,25 +1650,26 @@ class UserFeedbackView(APIView):
 
     def _update_inclusion_lists(self, review_obj, pmid, prev_feedback, new_feedback):
         """Update inclusion/exclusion lists based on feedback change"""
-        if not pmid:
+        normalized_pmid = _normalize_pmid(pmid)
+        if normalized_pmid is None:
             return
 
         include_docs = review_obj.include_docs or []
         exclude_docs = review_obj.exclude_docs or []
         # maybe_docs = review_obj.maybe_docs or []
 
-        # Remove from previous list if needed
-        if prev_feedback == 'include' and pmid in include_docs:
-            include_docs.remove(pmid)
-        elif prev_feedback == 'exclude' and pmid in exclude_docs:
-            exclude_docs.remove(pmid)
+        # Remove from previous list if needed (type-safe across int/str PMIDs)
+        if prev_feedback == 'include':
+            include_docs = [doc for doc in include_docs if not _pmid_matches(doc, normalized_pmid)]
+        elif prev_feedback == 'exclude':
+            exclude_docs = [doc for doc in exclude_docs if not _pmid_matches(doc, normalized_pmid)]
         # elif prev_feedback == 'maybe' and pmid in maybe_docs:
         #     maybe_docs.remove(pmid)
 
         # Add to new list
-        if new_feedback == 'include' and pmid not in include_docs:
+        if new_feedback == 'include' and not any(_pmid_matches(doc, normalized_pmid) for doc in include_docs):
             include_docs.append(pmid)
-        elif new_feedback == 'exclude' and pmid not in exclude_docs:
+        elif new_feedback == 'exclude' and not any(_pmid_matches(doc, normalized_pmid) for doc in exclude_docs):
             exclude_docs.append(pmid)
         # elif new_feedback == 'maybe' and pmid not in maybe_docs:
         #     maybe_docs.append(pmid)

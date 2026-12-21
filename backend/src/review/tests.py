@@ -111,6 +111,38 @@ class ScreeningFlowTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(process.call_args.args[1]['pmid'], '1')
 
+    def test_study_centric_string_pmid_matches_numeric_nbib_pmid(self):
+        review = self.make_review('study_centric', (None, 'include'))
+        review.screening_pages['studies'][0]['pmid'] = 22911810
+        review.screening_pages['studies'][1]['pmid'] = 22911811
+        review.pipeline_type = 'co-only'
+        review.llm_interaction_level = True
+        review.llm_parameters = {}
+        review.include_docs = [22911811]
+        review.exclude_docs = []
+
+        # Single-study AI request with string PMID matches numeric PMID and persists response
+        with patch('review.views.Review.objects.get', return_value=review), patch.object(
+            LlmProcessView, '_get_llm_response_with_tracking',
+            return_value=({}, SimpleNamespace(content='Rated 4/4')),
+        ):
+            ai_resp = self.request(LlmProcessView, {
+                'review_id': 1, 'pmid': '22911810', 'task': 'ask_ai',
+                'processing_mode': 'single',
+            })
+        self.assertEqual(ai_resp.status_code, 200)
+        self.assertEqual(review.screening_pages['studies'][0]['ask_ai_response'], 'Rated 4/4')
+
+        # Feedback request with string PMID matches numeric PMID and updates inclusion lists cleanly
+        with patch('review.views.Review.objects.get', return_value=review):
+            fb_resp = self.request(UserFeedbackView, {
+                'review_id': 1, 'pmid': '22911811', 'feedback': 'exclude',
+            })
+        self.assertEqual(fb_resp.status_code, 200)
+        self.assertEqual(review.screening_pages['studies'][1]['user_feedback'], 'exclude')
+        self.assertEqual(review.include_docs, [])
+        self.assertEqual(review.exclude_docs, [22911811])
+
     def test_progress_without_page_preserves_pause_resume_and_initializes_start(self):
         for initial_status, action, expected_status, expected_page in (
             ('not_start', 'start', 'screening', 1),
