@@ -360,6 +360,40 @@ class CorpusUploadAndRisParsingTests(SimpleTestCase):
             with self.assertRaisesRegex(ValueError, 'Uploaded file has duplicated pmid: 77'):
                 validate_unique_pmid(str(dup_json))
 
+    def test_ris_long_doi_and_overlong_identifier_stay_within_chat_column_limit(self):
+        from chat.models import ChatSession
+        from .utils import extract_corpus_records
+
+        max_len = ChatSession._meta.get_field('study_pmid').max_length
+        self.assertGreaterEqual(max_len, 255)
+
+        long_doi = "10.1016/j.jpsychires.2023.104512.extended-suffix"
+        overlong_doi = "10.1000/" + ("a" * 300)
+        ris_content = (
+            f"TY  - JOUR\nDO  - {long_doi}\nTI  - Standard Long DOI\nER  - \n\n"
+            f"TY  - JOUR\nDO  - {overlong_doi}\nTI  - Abnormally Long DOI\nER  - \n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            ris_path = Path(tmpdir) / 'long_ids.ris'
+            corpus_json = Path(tmpdir) / 'corpus.json'
+            export_path = Path(tmpdir) / 'export.ris'
+            ris_path.write_text(ris_content, encoding='utf-8')
+
+            parse_corpus(str(ris_path), str(corpus_json))
+            validate_unique_pmid(str(corpus_json))
+            parsed = json.loads(corpus_json.read_text(encoding='utf-8'))
+
+            self.assertEqual(parsed[0]['pmid'], long_doi)
+            self.assertLessEqual(len(parsed[0]['pmid']), max_len)
+            self.assertTrue(parsed[1]['pmid'].startswith('ris_'))
+            self.assertLessEqual(len(parsed[1]['pmid']), max_len)
+
+            # Export filtering still matches the hashed overlong identifier deterministically
+            extract_corpus_records(str(ris_path), {parsed[1]['pmid']}, str(export_path))
+            exported = export_path.read_text(encoding='utf-8')
+            self.assertIn('Abnormally Long DOI', exported)
+            self.assertNotIn('Standard Long DOI', exported)
+
     def test_nbib_content_inside_ris_filename_still_parses_via_nbib(self):
         nbib_content = (
             "PMID- 22911810\n"

@@ -533,13 +533,24 @@ def get_corpus_export_metadata(corpus_path: str) -> Dict[str, str]:
     }
 
 
+MAX_STUDY_PMID_LENGTH = 255
+
+
+def _bound_study_pmid(identifier: str, max_length: int = MAX_STUDY_PMID_LENGTH) -> str:
+    """Keep a study identifier within the DB column limit using a deterministic hash if needed."""
+    if len(identifier) <= max_length:
+        return identifier
+    digest = hashlib.blake2s(identifier.encode("utf-8"), digest_size=12).hexdigest()
+    return f"ris_{digest}"
+
+
 def _resolve_ris_pmid(tags: Dict[str, list[str]], record_index: int) -> str:
     """Resolve a stable unique identifier for a parsed RIS record."""
     for tag in ("ID", "AN", "PM", "DO"):
         for val in tags.get(tag, []):
             stripped = val.strip()
             if stripped:
-                return stripped
+                return _bound_study_pmid(stripped)
     return f"ris_{record_index}"
 
 
