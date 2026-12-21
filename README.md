@@ -55,22 +55,9 @@ docker compose up -d
 ```
 
 
-### Local Ollama Model
-
-Screening and chat support local models (`qwen3.5:4b`, `qwen2.5:7b-instruct`, and `qwen2.5:3b-instruct`) via Ollama's [OpenAI-compatible API](https://docs.ollama.com/api/openai-compatibility) alongside `gpt-4o`.
-
-Configure in `backend/src/.env` if needed:
-
-```dotenv
-OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
-OLLAMA_MODEL=qwen3.5:4b
-```
-
-Use `http://localhost:11434/v1` when running the backend directly on the host instead of Docker. `OPENAI_API_KEY` or `GEMINI_API_KEY` is only required when selecting the corresponding cloud model.
-
 ### Google Gemini API (Google AI Studio)
 
-Screening and chat also support Google Gemini models (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`) via the official `google-genai` Python SDK.
+Screening and chat support Google Gemini models (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`) via the official `google-genai` Python SDK, alongside `gpt-4o`.
 
 1. Sign in to [Google AI Studio](https://aistudio.google.com/) with your primary **Google AI Pro** account and claim your **$10/month API credit** ("Claim free API credits" in the sidebar, linked to a Google Cloud Billing account).
 2. Create a paid-tier API key on that billed project in AI Studio and add it to `backend/src/.env`:
@@ -79,11 +66,7 @@ Screening and chat also support Google Gemini models (`gemini-3.5-flash-lite`, `
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
-To pull the default local model:
-
-```bash
-ollama pull qwen3.5:4b
-```
+`OPENAI_API_KEY` or `GEMINI_API_KEY` is required when selecting the corresponding cloud model.
 
 Run tests and frontend build checks:
 

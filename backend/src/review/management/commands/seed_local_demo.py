@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from account.models import User
+from ai_review.llm import DEFAULT_LLM_MODEL
 from review.models import Corpus, Review, MasterPromptConfig
 
 
@@ -65,7 +66,7 @@ class Command(BaseCommand):
                 {'page_index': 0, 'studies': studies[:2]},
                 {'page_index': 1, 'studies': studies[2:]},
             ]}, include_docs=[], exclude_docs=[], pos_at_waiting_queue=0,
-            llm_parameters={'model_name': settings.OLLAMA_MODEL, 'temperature': 0,
+            llm_parameters={'model_name': DEFAULT_LLM_MODEL, 'temperature': 0,
                             'max_tokens': 512, 'streaming': False, 'response_format': 'text'},
         )
         MasterPromptConfig.ensure_prompts_exist(user, review)

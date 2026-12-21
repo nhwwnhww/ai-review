@@ -227,7 +227,3 @@ BYPASS_EXTERNAL_SERVICE = env('BYPASS_EXTERNAL_SERVICE')
 # API Keys
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
-
-# Local model served by Ollama on the Docker Desktop host.
-OLLAMA_BASE_URL = env("OLLAMA_BASE_URL", default="http://host.docker.internal:11434/v1")
-OLLAMA_MODEL = env("OLLAMA_MODEL", default="qwen3.5:4b")

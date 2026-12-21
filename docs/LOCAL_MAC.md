@@ -32,15 +32,9 @@ After editing frontend code, rerun `up` to rebuild its image. After editing back
 docker compose -f docker-compose.local.yml restart backend worker
 ```
 
-## Local AI assistance
+## AI assistance
 
-Start Ollama on your Mac. The default model is `qwen3.5:4b`. If that model is not installed, download it with:
-
-```bash
-ollama pull qwen3.5:4b
-```
-
-The backend reaches Ollama at `http://host.docker.internal:11434/v1`. Ordinary screening decisions work without Ollama. AI suggestions and chat need the service and selected model to be available. The demo uses on-demand co-reviewer assistance and makes no automatic cloud requests. No OpenAI API key is required for the local model.
+Ordinary screening decisions work without configuring an LLM API key. To enable AI suggestions and chat, add `GEMINI_API_KEY` (default model: `gemini-3.5-flash-lite`) or `OPENAI_API_KEY` (for `gpt-4o`) to `backend/src/.env.local` and restart the backend and worker containers. The demo uses on-demand co-reviewer assistance and makes no automatic cloud requests until you trigger an AI action.
 
 Use the right-hand arrow on the screening page to open **SR Assistant**. Choose **PICO Extraction** or **Detailed Reasoning** to request assistance. Set **AI Interaction** to **High** to enable the free-text chat input.
 

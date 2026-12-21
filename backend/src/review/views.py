@@ -3,7 +3,6 @@ import logging, os, traceback, json, shutil, uuid
 from rest_framework.views import APIView
 from django.http import JsonResponse
 from django.conf import settings
-from ai_review.llm import is_ollama_model
 from django.utils.timezone import now
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -845,9 +844,6 @@ class LlmProcessView(APIView):
 
     def _estimate_cost(self, input_tokens, output_tokens, model_name):
         """Estimate cost based on token usage and model."""
-        if is_ollama_model(model_name):
-            # No per-token cloud API charge; hardware/electricity costs excluded.
-            return 0.0
         # Cost per 1000 tokens (in USD)
         pricing = {
             "gpt-4o": {"input": 0.0025, "output": 0.01},

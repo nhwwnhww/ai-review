@@ -24,8 +24,6 @@ if not path.exists():
         'LOCAL_EMAIL_MODE': 'console',
         'REAL_CORPUS_PATH': '/app/backend/src/user-corpus',
         'MOUNT_CORPUS_PATH': '/app/backend/src/user-corpus',
-        'OLLAMA_BASE_URL': 'http://host.docker.internal:11434/v1',
-        'OLLAMA_MODEL': 'qwen3.5:4b',
         'LOCAL_DEMO_USERNAME': 'localdemo',
         'LOCAL_DEMO_PASSWORD': secrets.token_hex(6),
     }

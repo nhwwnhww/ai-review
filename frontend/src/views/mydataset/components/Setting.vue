@@ -58,12 +58,11 @@
                   class="pi pi-google tw-text-primary-500"
                 />
                 <img
-                  v-else-if="slotProps.option.label === 'OpenAI'"
+                  v-else
                   :alt="slotProps.option.label"
                   :src="openai"
                   style="width: 18px"
                 />
-                <i v-else class="pi pi-server tw-text-slate-500" />
                 <div>{{ slotProps.option.label }}</div>
               </div>
             </template>
@@ -466,17 +465,12 @@ const selectedModel = ref(
 const selectedProviderLabel = computed(() => {
   const provider = selectedModel.value?.provider;
   if (provider === "gemini") return "Google Gemini";
-  if (provider === "openai") return "OpenAI";
-  return "Ollama (Local)";
+  return "OpenAI";
 });
 const groupedModels = ref([
   {
     label: "Google Gemini",
     items: LLM_MODELS.filter((model) => model.provider === "gemini"),
-  },
-  {
-    label: "Ollama (Local)",
-    items: LLM_MODELS.filter((model) => model.provider === "ollama"),
   },
   {
     img: "@/assets/icons/openai.png",
