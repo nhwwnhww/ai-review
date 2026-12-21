@@ -518,6 +518,21 @@ def _is_ris_content(file_path: str) -> bool:
     return False
 
 
+def get_corpus_export_metadata(corpus_path: str) -> Dict[str, str]:
+    """Return export format, file extension, and MIME type matching the source corpus."""
+    if _is_ris_content(corpus_path):
+        return {
+            "format": "ris",
+            "extension": ".ris",
+            "mime_type": "application/x-research-info-systems",
+        }
+    return {
+        "format": "nbib",
+        "extension": ".nbib",
+        "mime_type": "application/nbib",
+    }
+
+
 def _resolve_ris_pmid(tags: Dict[str, list[str]], record_index: int) -> str:
     """Resolve a stable unique identifier for a parsed RIS record."""
     for tag in ("ID", "AN", "PM", "DO"):

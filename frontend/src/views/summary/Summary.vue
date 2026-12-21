@@ -78,7 +78,7 @@
                   }"
                   @click="exportToNBIB()"
                 />
-                <span>as .nbib</span>
+                <span>as .{{ exportFormat }}</span>
               </div>
               <div class="tw-items-center tw-flex tw-gap-2">
                 <Button
@@ -312,6 +312,7 @@ const statistics = ref<{
   unjudged: number;
 }>();
 const exportLoading = ref(false);
+const exportFormat = ref<string>("nbib");
 const filterCounts = ref<{
   all: number;
   exclude: number;
@@ -347,6 +348,9 @@ const init = async () => {
     statistics.value = result.data.data.statistics;
     filterCounts.value = result.data.data.filter_counts;
     studies.value = result.data.data.studies;
+    if (result.data.data.export_format) {
+      exportFormat.value = result.data.data.export_format;
+    }
     if (studies.value) {
       studies.value.forEach((study) => {
         expandedAbstracts.value[study.pmid as number] = false;
@@ -372,7 +376,7 @@ const getRowClass = (data: any) => {
   return data.assessment === "exclude" ? "tw-bg-red-50" : "tw-bg-green-50";
 };
 
-async function exportToNBIB(filename = "citation.nbib") {
+async function exportToNBIB() {
   if (exportLoading.value) return;
   exportLoading.value = true;
   try {
@@ -386,7 +390,13 @@ async function exportToNBIB(filename = "citation.nbib") {
     if (typeof content !== "string" || !content.trim()) {
       throw new Error("No records are available for the selected filter.");
     }
-    const blob = new Blob([content], { type: "application/nbib" });
+    const format: string = result.data.data.export_format || exportFormat.value || "nbib";
+    const mimeType: string =
+      result.data.data.export_mime_type ||
+      (format === "ris" ? "application/x-research-info-systems" : "application/nbib");
+    const filename: string = result.data.data.export_filename || `citation.${format}`;
+    exportFormat.value = format;
+    const blob = new Blob([content], { type: mimeType });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = filename;

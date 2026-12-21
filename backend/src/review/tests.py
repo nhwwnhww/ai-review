@@ -166,6 +166,9 @@ class ScreeningFlowTests(SimpleTestCase):
                 self.assertEqual(data['filter_counts'], {
                     'all': 4, 'include': 1, 'exclude': 1, 'unjudged': 2,
                 })
+                self.assertEqual(data['export_format'], 'nbib')
+                self.assertEqual(data['export_mime_type'], 'application/nbib')
+                self.assertTrue(data['export_filename'].endswith('.nbib'))
                 self.assertIn('PMID- 2', data['export_content'])
                 self.assertIn('PMID- 3', data['export_content'])
                 self.assertNotIn('PMID- 0', data['export_content'])
@@ -455,6 +458,10 @@ class CorpusUploadAndRisParsingTests(SimpleTestCase):
                     response = view.as_view()(request)
 
                 self.assertEqual(response.status_code, 200)
-                export_content = json.loads(response.content)['data']['export_content']
+                data = json.loads(response.content)['data']
+                self.assertEqual(data['export_format'], 'ris')
+                self.assertEqual(data['export_mime_type'], 'application/x-research-info-systems')
+                self.assertTrue(data['export_filename'].endswith('.ris'))
+                export_content = data['export_content']
                 self.assertIn('ID  - 1', export_content)
                 self.assertNotIn('ID  - 2', export_content)

@@ -2138,6 +2138,23 @@ def _get_results_studies(review_obj, up_to_current_page=False):
     return sorted_studies
 
 
+def _default_export_metadata():
+    return {
+        "format": "nbib",
+        "extension": ".nbib",
+        "mime_type": "application/nbib",
+    }
+
+
+def _resolve_export_metadata(user_id, review_obj):
+    """Resolve export format metadata from the uploaded corpus when available."""
+    try:
+        input_corpus_file = get_uploaded_file_path(user_id=user_id, corpus_id=review_obj.corpus.id)
+        return get_corpus_export_metadata(input_corpus_file)
+    except (AttributeError, FileNotFoundError, IndexError, OSError):
+        return _default_export_metadata()
+
+
 class ResultsCheckingPauseView(APIView):
     """API endpoint to get results data for the pause page view."""
     permission_classes = [IsAuthenticated]
@@ -2187,9 +2204,11 @@ class ResultsCheckingPauseView(APIView):
                 }
                 studies_data.append(study_data)
 
-            # If export is requested, generate NBIB file
+            # If export is requested, generate citation export preserving source format
             export_url = None
             export_content = None
+            export_filename = None
+            export_meta = None
             if export:
                 # For export, we need to filter the data server-side
                 if filter_type != 'all':
@@ -2201,11 +2220,13 @@ class ResultsCheckingPauseView(APIView):
                     # Get uploaded file path
                     pmids_to_export = set(str(pmid) for pmid in pmids_to_export)
                     input_ris_file = get_uploaded_file_path(user_id=request.user.id, corpus_id=review_obj.corpus.id)
+                    export_meta = get_corpus_export_metadata(input_ris_file)
 
                     # Export file name
                     formatted_date = now().strftime("%Y%m%d")
                     formatted_datetime = now().strftime("%Y%m%d-%H%M%S")
-                    output_file_name = f"{formatted_datetime}_{review_obj.name}_paused_{filter_type}.nbib"
+                    output_file_name = f"{formatted_datetime}_{review_obj.name}_paused_{filter_type}{export_meta['extension']}"
+                    export_filename = output_file_name
 
                     # Prepare export file paths
                     user_corpus_dir = os.path.join(settings.MOUNT_CORPUS_PATH, f"u{request.user.id:05d}", "corpus",
@@ -2274,22 +2295,29 @@ class ResultsCheckingPauseView(APIView):
                 "llm_exclude": n_llm_exclude
             }
 
+            if export_meta is None:
+                export_meta = _resolve_export_metadata(request.user.id, review_obj)
+
             # Prepare response
             response_data = {
                 "studies": studies_data,  # Send all data, let frontend handle filtering
                 "total_count": len(studies_data),
                 "filter_counts": filter_counts,
                 'dataset_name': review_obj.name,
-                'review_stats': review_stats
+                'review_stats': review_stats,
+                'export_format': export_meta['format'],
+                'export_mime_type': export_meta['mime_type'],
             }
 
             # Add export URL if applicable
             if export_url:
                 response_data["export_url"] = export_url
 
-            # Add export content if applicable
+            # Add export content and filename if applicable
             if export_content:
                 response_data["export_content"] = export_content
+            if export_filename:
+                response_data["export_filename"] = export_filename
 
             msg = f"Successfully retrieved paused results data"
             logger.info(msg)
@@ -2377,9 +2405,11 @@ class ResultsCheckingFinalView(APIView):
                 }
                 studies_data.append(study_data)
 
-            # If export is requested, generate NBIB file
+            # If export is requested, generate citation export preserving source format
             export_url = None
             export_content = None
+            export_filename = None
+            export_meta = None
             if export:
                 # For export, we need to filter the data server-side
                 if filter_type != 'all':
@@ -2391,11 +2421,13 @@ class ResultsCheckingFinalView(APIView):
                     # Get uploaded file path
                     pmids_to_export = set(str(pmid) for pmid in pmids_to_export)
                     input_ris_file = get_uploaded_file_path(user_id=request.user.id, corpus_id=review_obj.corpus.id)
+                    export_meta = get_corpus_export_metadata(input_ris_file)
 
                     # Export file name
                     formatted_date = now().strftime("%Y%m%d")
                     formatted_datetime = now().strftime("%Y%m%d-%H%M%S")
-                    output_file_name = f"{formatted_datetime}_{review_obj.name}_final_{filter_type}.nbib"
+                    output_file_name = f"{formatted_datetime}_{review_obj.name}_final_{filter_type}{export_meta['extension']}"
+                    export_filename = output_file_name
 
                     # Prepare export file paths
                     user_corpus_dir = os.path.join(settings.MOUNT_CORPUS_PATH, f"u{request.user.id:05d}", "corpus",
@@ -2447,22 +2479,29 @@ class ResultsCheckingFinalView(APIView):
                 "inclusion_rate": f"{(included_count / max(total_count, 1) * 100):.1f}%"
             }
 
+            if export_meta is None:
+                export_meta = _resolve_export_metadata(request.user.id, review_obj)
+
             # Prepare response
             response_data = {
                 "studies": studies_data,  # Send all data, let frontend handle filtering
                 "total_count": total_count,
                 "filter_counts": filter_counts,
                 "statistics": review_stats,
-                'dataset_name': review_obj.name
+                'dataset_name': review_obj.name,
+                'export_format': export_meta['format'],
+                'export_mime_type': export_meta['mime_type'],
             }
 
             # Add export URL if applicable
             if export_url:
                 response_data["export_url"] = export_url
 
-            # Add export content if applicable
+            # Add export content and filename if applicable
             if export_content:
                 response_data["export_content"] = export_content
+            if export_filename:
+                response_data["export_filename"] = export_filename
 
             msg = f"Successfully retrieved final results data"
             logger.info(msg)

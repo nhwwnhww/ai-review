@@ -165,7 +165,7 @@
                   }"
                   @click="exportSelected()"
                 />
-                <span>as .nbib</span>
+                <span>as .{{ exportFormat }}</span>
               </div>
               <div class="tw-items-center tw-flex tw-gap-2">
                 <Button
@@ -413,6 +413,7 @@ const reviewStats = ref<{
   llm_exclude: number;
 }>();
 const exportUrl = ref<String>();
+const exportFormat = ref<string>("nbib");
 const filterCounts = ref<{
   all: number;
   exclude: number;
@@ -445,6 +446,9 @@ const init = async () => {
     datasetName.value = result.data.data.dataset_name;
     reviewStats.value = result.data.data.review_stats;
     exportUrl.value = result.data.data.export_url;
+    if (result.data.data.export_format) {
+      exportFormat.value = result.data.data.export_format;
+    }
     filterCounts.value = result.data.data.filter_counts;
     studies.value = result.data.data.studies;
     if (studies.value) {
