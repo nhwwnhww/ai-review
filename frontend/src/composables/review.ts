@@ -214,7 +214,11 @@ export function useReview(
     );
   };
 
-  const chatClient = (inputMsg: string, studyIndex: number) => {
+  const chatClient = (
+    inputMsg: string,
+    studyIndex: number,
+    pmid?: string | number
+  ) => {
     try {
       const token = getAuthToken();
       if (!token) return;
@@ -224,14 +228,26 @@ export function useReview(
         `${import.meta.env.VITE_CHAT_BASE_URL || import.meta.env.VITE_API_BASE_URL || "/api"}/ws/chat/${userId}/${reviewId}/`,
         window.location.origin
       );
-      uri.protocol = uri.protocol === "https:" ? "wss:" : "ws:";
+      if (uri.protocol === "https:") {
+        uri.protocol = "wss:";
+      } else if (uri.protocol === "http:") {
+        uri.protocol = "ws:";
+      }
       const doc = state.value.docs[studyIndex];
+      const resolvedPmid =
+        pmid !== undefined && pmid !== null && String(pmid).length > 0
+          ? pmid
+          : doc?.pmid;
       const params = new URLSearchParams({
         page_index: String(state.value.pageIndex),
         study_index: String(studyIndex),
       });
-      if (doc?.pmid !== undefined && doc?.pmid !== null && String(doc.pmid).length > 0) {
-        params.set("pmid", String(doc.pmid));
+      if (
+        resolvedPmid !== undefined &&
+        resolvedPmid !== null &&
+        String(resolvedPmid).length > 0
+      ) {
+        params.set("pmid", String(resolvedPmid));
       }
       uri.search = params.toString();
       const websocket = new WebSocket(uri, ["aireview.chat", `auth.${token}`]);

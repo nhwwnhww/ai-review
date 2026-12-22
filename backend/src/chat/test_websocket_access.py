@@ -90,3 +90,69 @@ class ChatStudyContextTests(TransactionTestCase):
 
         self.assertEqual(pmid, '100')
         self.assertEqual(context['title'], 'Delta')
+
+    def test_study_centric_post_review_falls_back_to_stored_order_index(self):
+        from chat.views import ChatConsumer
+        consumer = ChatConsumer()
+        review = self._make_study_centric_review()
+        review.screening_status = 'post-review'
+
+        with patch('review.models.Review.objects.get', return_value=review):
+            context_0, _, pmid_0 = async_to_sync(consumer.get_study_context)(
+                review_id=1, user_id=1, page_index=0, study_index=0
+            )
+            context_2, _, pmid_2 = async_to_sync(consumer.get_study_context)(
+                review_id=1, user_id=1, page_index=0, study_index=2
+            )
+
+        self.assertEqual(pmid_0, '100')
+        self.assertEqual(context_0['title'], 'Delta')
+        self.assertEqual(pmid_2, '102')
+        self.assertEqual(context_2['title'], 'Charlie')
+
+    def test_page_based_resolves_by_pmid_and_post_review_flat_index(self):
+        from types import SimpleNamespace
+        from chat.views import ChatConsumer
+        consumer = ChatConsumer()
+        review = SimpleNamespace(
+            id=2,
+            structure_type='page_based',
+            screening_status='screening',
+            inclusion_criteria='Adults only',
+            llm_parameters={'model_name': 'gpt-4o'},
+            screening_pages={
+                'pages': [
+                    {
+                        'studies': [
+                            {'pmid': '200', 'title': 'Page 0 Study 0', 'abstract': 'A0', 'authors': 'A'},
+                            {'pmid': '201', 'title': 'Page 0 Study 1', 'abstract': 'A1', 'authors': 'B'},
+                        ]
+                    },
+                    {
+                        'studies': [
+                            {'pmid': '202', 'title': 'Page 1 Study 0', 'abstract': 'A2', 'authors': 'C'},
+                            {'pmid': '203', 'title': 'Page 1 Study 1', 'abstract': 'A3', 'authors': 'D'},
+                        ]
+                    },
+                ]
+            },
+        )
+
+        with patch('review.models.Review.objects.get', return_value=review):
+            ctx_pmid, _, pmid_res = async_to_sync(consumer.get_study_context)(
+                review_id=2, user_id=1, page_index=0, study_index=0, pmid='203'
+            )
+            ctx_screen, _, pmid_screen = async_to_sync(consumer.get_study_context)(
+                review_id=2, user_id=1, page_index=1, study_index=0
+            )
+            review.screening_status = 'post-review'
+            ctx_flat, _, pmid_flat = async_to_sync(consumer.get_study_context)(
+                review_id=2, user_id=1, page_index=0, study_index=2
+            )
+
+        self.assertEqual(pmid_res, '203')
+        self.assertEqual(ctx_pmid['title'], 'Page 1 Study 1')
+        self.assertEqual(pmid_screen, '202')
+        self.assertEqual(ctx_screen['title'], 'Page 1 Study 0')
+        self.assertEqual(pmid_flat, '202')
+        self.assertEqual(ctx_flat['title'], 'Page 1 Study 0')

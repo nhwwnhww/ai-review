@@ -90,24 +90,67 @@ class ChatConsumer(AsyncWebsocketConsumer):
         screening_pages = review.screening_pages or {}
 
         # Extract study data based on structure type
-        if review.structure_type == "page_based" and page_index is not None and study_index is not None:
-            try:
-                study = screening_pages["pages"][page_index]["studies"][study_index]
-                study_pmid = study.get("pmid")
-            except (KeyError, IndexError):
-                logger.error(f"Study not found at page {page_index}, study {study_index}")
+        is_post_review = getattr(review, "screening_status", None) == "post-review"
+        if review.structure_type == "page_based":
+            pages = screening_pages.get("pages", [])
+            if pmid is not None:
+                matched = next(
+                    (
+                        s
+                        for page in pages
+                        for s in page.get("studies", [])
+                        if s.get("pmid") is not None and str(s.get("pmid")) == str(pmid)
+                    ),
+                    None,
+                )
+                if matched is not None:
+                    study = matched
+                    study_pmid = study.get("pmid")
+                else:
+                    logger.error(f"Study with PMID {pmid} not found in page_based structure")
+            elif is_post_review and (study_index is not None or page_index is not None):
+                flat_studies = [s for page in pages for s in page.get("studies", [])]
+                flat_index = study_index if study_index is not None else page_index
+                if 0 <= flat_index < len(flat_studies):
+                    study = flat_studies[flat_index]
+                    study_pmid = study.get("pmid")
+                else:
+                    logger.error(f"Study not found at post-review flat index {flat_index} in page_based structure")
+            elif page_index is not None and study_index is not None:
+                try:
+                    if page_index < 0 or study_index < 0:
+                        raise IndexError("Negative index")
+                    study = pages[page_index]["studies"][study_index]
+                    study_pmid = study.get("pmid")
+                except (KeyError, IndexError):
+                    logger.error(f"Study not found at page {page_index}, study {study_index}")
+            else:
+                logger.error(
+                    f"Invalid parameters: structure={review.structure_type}, page_index={page_index}, study_index={study_index}, pmid={pmid}")
 
         elif review.structure_type == "study_centric":
             studies = screening_pages.get("studies", [])
             if pmid is not None:
-                matched = next((s for s in studies if str(s.get("pmid")) == str(pmid)), None)
+                matched = next(
+                    (s for s in studies if s.get("pmid") is not None and str(s.get("pmid")) == str(pmid)),
+                    None,
+                )
                 if matched is not None:
                     study = matched
                     study_pmid = study.get("pmid")
                 else:
                     logger.error(f"Study with PMID {pmid} not found in study_centric structure")
+            elif is_post_review and (study_index is not None or page_index is not None):
+                flat_index = study_index if study_index is not None else page_index
+                if 0 <= flat_index < len(studies):
+                    study = studies[flat_index]
+                    study_pmid = study.get("pmid")
+                else:
+                    logger.error(f"Study not found at post-review flat index {flat_index} in study_centric structure")
             elif page_index is not None and study_index is not None:
                 try:
+                    if page_index < 0 or study_index < 0:
+                        raise IndexError("Negative index")
                     page_data = get_paginated_studies(review, page_index)
                     study = page_data["studies"][study_index]
                     study_pmid = study.get("pmid")
@@ -115,10 +158,20 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     logger.error(f"Study not found at page {page_index}, study {study_index} in study_centric structure")
             elif page_index is not None:
                 try:
+                    if page_index < 0:
+                        raise IndexError("Negative index")
                     study = studies[page_index]
                     study_pmid = study.get("pmid")
                 except IndexError:
                     logger.error(f"Study not found at index {page_index} in study_centric structure")
+            elif study_index is not None:
+                try:
+                    if study_index < 0:
+                        raise IndexError("Negative index")
+                    study = studies[study_index]
+                    study_pmid = study.get("pmid")
+                except IndexError:
+                    logger.error(f"Study not found at index {study_index} in study_centric structure")
             else:
                 logger.error(
                     f"Invalid parameters: structure={review.structure_type}, page_index={page_index}, study_index={study_index}, pmid={pmid}")
