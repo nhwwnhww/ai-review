@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 celery = Celery(
     "ai_review",
-    broker="redis://ai_review_redis:6379/0",
-    result_backend="redis://ai_review_redis:6379/0",
+    broker=os.environ.get("CELERY_BROKER_URL", "redis://ai_review_redis:6379/0"),
+    result_backend=os.environ.get("CELERY_RESULT_BACKEND", "redis://ai_review_redis:6379/0"),
 )
 
 # Load configuration from a configuration module
@@ -77,6 +77,13 @@ def create_message(sender, to, subject, message_text):
 
 def send_email(recipient_email, otp, key):
     """Send an email via Gmail API OAuth2"""
+
+    if os.environ.get("LOCAL_EMAIL_MODE") == "console":
+        from django.conf import settings
+        if not settings.DEBUG:
+            raise RuntimeError("Console OTP delivery requires DEBUG=True")
+        logger.info("Local development OTP for %s (%s): %s", recipient_email, key, otp)
+        return
 
     try:
         # Authenticate using the service account

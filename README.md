@@ -31,6 +31,8 @@ AiReview is a flexible, open platform for accelerating systematic reviews with l
 
 ## Installation
 
+For local development on macOS, follow [Run AiReview on your Mac](docs/LOCAL_MAC.md). Start with `bash scripts/local.sh up`; it creates a local account and a synthetic two-page review.
+
 #### Prerequisites:
  [Docker](https://docs.docker.com/get-started/get-docker/) and [Docker Compose](https://docs.docker.com/compose/)
 
@@ -52,6 +54,26 @@ docker-compose build backend --no-cache --build-arg BUILD_OS=$(uname -s)
 docker compose up -d
 ```
 
+
+### Google Gemini API (Google AI Studio)
+
+Screening and chat support Google Gemini models (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, and `gemini-4-carbon`) via the official `google-genai` Python SDK, alongside `gpt-4o`.
+
+1. Sign in to [Google AI Studio](https://aistudio.google.com/) with your primary **Google AI Pro** account and claim your **$10/month API credit** ("Claim free API credits" in the sidebar, linked to a Google Cloud Billing account).
+2. Create a paid-tier API key on that billed project in AI Studio and add it to `backend/src/.env`:
+
+```dotenv
+GEMINI_API_KEY=your_gemini_api_key_here
+```
+
+`OPENAI_API_KEY` or `GEMINI_API_KEY` is required when selecting the corresponding cloud model.
+
+Run tests and frontend build checks:
+
+```bash
+docker compose exec -T -w /app/backend/src backend python manage.py test ai_review.test_llm --noinput
+cd frontend && npm run build
+```
 
 ## System Architecture
 

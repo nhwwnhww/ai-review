@@ -9,7 +9,7 @@ interface IResponseError {
 
 export function useError() {
   function getResponseErrorMessage(error: AxiosError) {
-    const data = error.response?.data as IResponseError
+    const data = (error.response?.data ?? {}) as IResponseError
     const result = { isI18n: false, message: '', key: '' }
     // Format error message
     if (data.error) {

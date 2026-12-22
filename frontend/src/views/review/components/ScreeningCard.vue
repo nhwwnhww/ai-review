@@ -59,6 +59,7 @@
             severity="danger"
             @click.stop="giveFeedback('exclude')"
             class="tw-w-[11rem]"
+            :disabled="props.doc.feedbackLoading"
             :style="getActiveStyle('exclude')"
           />
           <Button
@@ -68,6 +69,7 @@
             severity="success"
             @click.stop="giveFeedback('include')"
             class="tw-w-[11rem]"
+            :disabled="props.doc.feedbackLoading"
             :style="getActiveStyle('include')"
           />
         </div>
@@ -162,7 +164,7 @@ import Card from "primevue/card";
 import Button from "primevue/button";
 import Divider from "primevue/divider";
 
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, watch } from "vue";
 import { IDoc, State } from "@/types/reviewer";
 import { IPreResponse } from "@/types/response";
 import { parseDecisionReason } from "@/utils/string";
@@ -196,8 +198,8 @@ const toggleAbstract = () => {
 
 // -------------------------------------
 
-const isCompleteReview = ref(false);
-const feedback = ref();
+const feedback = computed(() => props.doc.user_feedback);
+const isCompleteReview = computed(() => !!feedback.value);
 
 const emit = defineEmits([
   "update:visible-chat",
@@ -247,21 +249,14 @@ const copyReasoning = async () => {
 };
 
 const giveFeedback = async (
-  userFeedback: "include" | "exclude" | "unjudged"
+  userFeedback: "include" | "exclude"
 ) => {
-  if (feedback.value === userFeedback) return;
+  if (props.doc.feedbackLoading || feedback.value === userFeedback) return;
 
   emit('update:study-index', props.index)
   emit("give-feedback", userFeedback);
 
-  feedback.value = userFeedback;
-  isCompleteReview.value = true;
 };
-
-onMounted(() => {
-  feedback.value = props.doc.user_feedback;
-  isCompleteReview.value = !!feedback.value;
-});
 
 watch(
   () => props.state.config.llm_interaction_level,

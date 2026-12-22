@@ -57,6 +57,32 @@ class StudyListAPIView(APIView):
             )
 
 
+def review_feedback_counts(review_obj):
+    if review_obj.structure_type == 'page_based':
+        studies = [study for page in review_obj.screening_pages.get('pages', [])
+                   for study in page.get('studies', [])]
+    else:
+        studies = review_obj.screening_pages.get('studies', [])
+    return {
+        'total': len(studies),
+        'screened': sum(study.get('user_feedback') in ('include', 'exclude') for study in studies),
+    }
+
+
+def _normalize_pmid(pmid):
+    """Normalize a PMID value to a stripped string for type-safe comparisons."""
+    if pmid is None:
+        return None
+    normalized = str(pmid).strip()
+    return normalized if normalized else None
+
+
+def _pmid_matches(study_pmid, target_pmid):
+    normalized_study = _normalize_pmid(study_pmid)
+    normalized_target = _normalize_pmid(target_pmid)
+    return normalized_study is not None and normalized_study == normalized_target
+
+
 class StudyCardView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -68,7 +94,7 @@ class StudyCardView(APIView):
         try:
             # Extract parameters from request
             review_id = request.data.get('review_id')
-            page_index = int(request.data.get('page_index', 0))
+            requested_page = request.data.get('page_index')
 
             # Validate required parameters
             if not review_id:
@@ -76,6 +102,9 @@ class StudyCardView(APIView):
 
             # Get review object
             review_obj = Review.objects.get(id=review_id, user=request.user)
+
+            page_index = (int(requested_page) if requested_page is not None
+                          else max(0, (review_obj.current_screening_page or 1) - 1))
 
             # Get paginated studies using the unified function
             page_data = get_paginated_studies(review_obj, page_index)
@@ -95,6 +124,7 @@ class StudyCardView(APIView):
                     "data": {
                         "studies": page_data["studies"],
                         "pagination": page_data["pagination"],
+                        "feedback_counts": review_feedback_counts(review_obj),
                         **structure_info
                     }
                 },
@@ -125,8 +155,7 @@ class StudyCardView(APIView):
 
 
 class GetStudyByIdView(APIView):
-    # Uncomment the following line if authentication is required
-    # permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         try:
@@ -143,7 +172,7 @@ class GetStudyByIdView(APIView):
 
             # Query the Review model by ID
             try:
-                study_obj = Review.objects.get(id=int(pmid))
+                study_obj = Review.objects.get(id=int(pmid), user=request.user)
             except Review.DoesNotExist:
                 msg = f"Review with ID {pmid} not found."
                 logger.error(msg)
@@ -169,6 +198,20 @@ class GetStudyByIdView(APIView):
                                 status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+def _cleanup_failed_upload(path_to_temp_file, save_corpus_dir):
+    """Remove temporary upload file and corpus directory from a failed upload."""
+    if path_to_temp_file and os.path.exists(path_to_temp_file):
+        try:
+            os.remove(path_to_temp_file)
+        except OSError as exc:
+            logger.warning(f"Failed to clean up temp upload file '{path_to_temp_file}': {exc}")
+    if save_corpus_dir and os.path.isdir(save_corpus_dir):
+        try:
+            shutil.rmtree(save_corpus_dir)
+        except OSError as exc:
+            logger.warning(f"Failed to clean up failed corpus directory '{save_corpus_dir}': {exc}")
+
+
 class FileUploadView(APIView):
     # Permission
     permission_classes = [IsAuthenticated]
@@ -176,13 +219,16 @@ class FileUploadView(APIView):
     def post(self, request):
         """
         Handle file upload.
-            @body       nbib_file       File        A .nbib file
+            @body       nbib_file       File        A .nbib or .ris file
             @return     JsonResponse    Success message including the created corpus object
         """
+        corpus_obj = None
+        path_to_temp_file = None
+        save_corpus_dir = None
+
         try:
             # Upload file
             nbib_file = request.FILES.get("nbib_file", None)
-            corpus_obj = None
 
             # Format user id
             format_user_id = f"u{request.user.id:0{5}d}"
@@ -193,7 +239,7 @@ class FileUploadView(APIView):
             # Clean user temp folder (clear temp files after 24 hr.)
             clear_temp_folder(user=request.user, format_user_id=format_user_id)
 
-            # Validate .nbib file & check duplicated in temp
+            # Validate .nbib or .ris file & check duplicated in temp
             validate_upload_file(format_user_id=format_user_id, nbib_file=nbib_file)
 
             # Create new Corpus
@@ -207,6 +253,7 @@ class FileUploadView(APIView):
                 format_corpus_id=format_corpus_id,
                 nbib_file=nbib_file
             )
+            save_corpus_dir = os.path.dirname(save_corpus_filename)
 
             # logger
             logger.info(
@@ -214,8 +261,9 @@ class FileUploadView(APIView):
 
             # Call Max's function
             if settings.BYPASS_EXTERNAL_SERVICE:
-                # Save file to corpus folder (move from temp)
+                # Parse uploaded corpus and validate unique identifiers before persisting paths
                 parse_corpus(corpus_nbib_path=path_to_temp_file, corpus_file=save_corpus_filename)
+                validate_unique_pmid(corpus_path=save_corpus_filename)
 
                 # Hash corpus path
                 hash_corpus = hash_blake2s_32digit(key=str(request.user.id), value=save_corpus_filename)
@@ -229,9 +277,6 @@ class FileUploadView(APIView):
                 corpus_obj.corpus_first_entry = preview
                 corpus_obj.save()
 
-                # Validate unique pmid in uploaded file
-                validate_unique_pmid(corpus_path=save_corpus_filename)
-
                 # Successful message
                 msg = f"Successfully insert corpus({corpus_obj.id}) into database."
                 logger.info(msg)
@@ -239,6 +284,7 @@ class FileUploadView(APIView):
                 # Move file from temp
                 shutil.move(path_to_temp_file, upload_folder)
                 logger.info(f"Move file('{path_to_temp_file}') from temp to {upload_folder}.")
+                path_to_temp_file = None
 
                 # Create corpus for tevatron
                 pmids = corpus_converter(corpus_path=save_corpus_filename)
@@ -266,6 +312,7 @@ class FileUploadView(APIView):
             if corpus_obj:
                 corpus_obj.status = "upload_failed"
                 corpus_obj.save()
+            _cleanup_failed_upload(path_to_temp_file, save_corpus_dir)
 
             # logger
             logger.error(f"user({request.user}) failed to upload nbib file: {error}")
@@ -280,6 +327,7 @@ class FileUploadView(APIView):
             if corpus_obj:
                 corpus_obj.status = "upload_failed"
                 corpus_obj.save()
+            _cleanup_failed_upload(path_to_temp_file, save_corpus_dir)
 
             # logger
             logger.error(f"user({request.user}) failed to upload nbib file: {error}")
@@ -294,6 +342,7 @@ class FileUploadView(APIView):
             if corpus_obj:
                 corpus_obj.status = "upload_failed"
                 corpus_obj.save()
+            _cleanup_failed_upload(path_to_temp_file, save_corpus_dir)
 
             # logger
             logger.error(f"Error while uploading nbib file")
@@ -551,7 +600,7 @@ class LlmProcessView(APIView):
             review_id = request.data.get('review_id')
             page_index = int(request.data.get('page_index', 0))
             # These params will depend on structure type
-            # pmid = request.data.get('pmid')  # For study-centric
+            pmid = request.data.get('pmid')  # For study-centric
             study_index = request.data.get('study_index')  # For page-based
 
             task = request.data.get('task')
@@ -640,12 +689,12 @@ class LlmProcessView(APIView):
 
             else:  # structure_type == 'study_centric'
                 # We need pmid for study-centric
-                if not pmid:
+                if _normalize_pmid(pmid) is None:
                     raise ValueError("pmid is required for study-centric structure")
 
-                # Find the study by PMID
+                # Find the study by PMID (normalize types because NBIB PMIDs may be numeric)
                 studies = review_obj.screening_pages.get("studies", [])
-                study = next((s for s in studies if s.get("pmid") == pmid), None)
+                study = next((s for s in studies if _pmid_matches(s.get("pmid"), pmid)), None)
 
                 if not study:
                     raise ValueError(f"Study with PMID {pmid} not found")
@@ -812,7 +861,12 @@ class LlmProcessView(APIView):
         # Cost per 1000 tokens (in USD)
         pricing = {
             "gpt-4o": {"input": 0.0025, "output": 0.01},
-            "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015}
+            "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015},
+            "gemini-3.5-flash-lite": {"input": 0.0003, "output": 0.0025},
+            "gemini-3.8-flash": {"input": 0.00075, "output": 0.00375},
+            "gemini-4-hydrogen": {"input": 0.0015, "output": 0.0075},
+            "gemini-4-neon": {"input": 0.003, "output": 0.015},
+            "gemini-4-carbon": {"input": 0.004, "output": 0.02},
         }
 
         # Get pricing for model or use gpt-3.5-turbo pricing as fallback
@@ -1196,7 +1250,7 @@ class LlmProcessView(APIView):
         # Check for cached response
         cached_response = study.get(response_field)
         cached_version = study.get(version_field)
-        if cached_response is not None and cached_version == llm_version:
+        if isinstance(cached_response, str) and cached_response.strip() and cached_version == llm_version:
             # Return cached result with dummy metrics (or you could store metrics too)
             performance_metrics = {
                 "cached": True,
@@ -1266,9 +1320,9 @@ class LlmProcessView(APIView):
         studies = review_obj.screening_pages.get("studies", [])
         pmid = study.get("pmid")
 
-        # Find the study by PMID
+        # Find the study by PMID (type-safe across int/str PMIDs)
         for i, s in enumerate(studies):
-            if s.get("pmid") == pmid:
+            if _pmid_matches(s.get("pmid"), pmid):
                 # Update the appropriate field based on task
                 if task == 'pre':
                     studies[i]["pre_response"] = llm_response.content
@@ -1300,7 +1354,7 @@ class ReviewProgressView(APIView):
         """
         # Parse input data
         review_id = request.data.get('review_id')
-        page_index = int(request.data.get('page_index', 0))
+        page_index = request.data.get('page_index')
         action = request.data.get('action')
         # is_finished = int(request.data.get('is_finished', 0))
         # is_post_review= int(request.data.get('is_post_review', 0))
@@ -1316,6 +1370,11 @@ class ReviewProgressView(APIView):
 
             # Get current status
             current_status = review_obj.screening_status
+
+            if action in ('finish', 'post_review'):
+                counts = review_feedback_counts(review_obj)
+                if not counts['total'] or counts['screened'] != counts['total']:
+                    raise ValueError("Please assess every study before completing screening.")
 
             # Handle status transitions based on action
             if action == 'start':
@@ -1482,15 +1541,15 @@ class UserFeedbackView(APIView):
         pmid = data.get('pmid')
         feedback = data.get('feedback')
 
-        if not pmid:
+        if _normalize_pmid(pmid) is None:
             raise ValueError("Missing required field: 'pmid'")
 
-        # Find and update the study
+        # Find and update the study (type-safe across int/str PMIDs)
         studies = review_obj.screening_pages.get("studies", [])
         study_found = False
 
         for i, study in enumerate(studies):
-            if study.get("pmid") == pmid:
+            if _pmid_matches(study.get("pmid"), pmid):
                 # Store the previous feedback
                 prev_feedback = study.get("user_feedback")
 
@@ -1504,7 +1563,7 @@ class UserFeedbackView(APIView):
                 studies[i]["feedback_updated_at"] = now
 
                 # Update include/exclude lists
-                self._update_inclusion_lists(review_obj, pmid, prev_feedback, feedback)
+                self._update_inclusion_lists(review_obj, study.get("pmid"), prev_feedback, feedback)
 
                 study_found = True
                 break
@@ -1591,25 +1650,26 @@ class UserFeedbackView(APIView):
 
     def _update_inclusion_lists(self, review_obj, pmid, prev_feedback, new_feedback):
         """Update inclusion/exclusion lists based on feedback change"""
-        if not pmid:
+        normalized_pmid = _normalize_pmid(pmid)
+        if normalized_pmid is None:
             return
 
         include_docs = review_obj.include_docs or []
         exclude_docs = review_obj.exclude_docs or []
         # maybe_docs = review_obj.maybe_docs or []
 
-        # Remove from previous list if needed
-        if prev_feedback == 'include' and pmid in include_docs:
-            include_docs.remove(pmid)
-        elif prev_feedback == 'exclude' and pmid in exclude_docs:
-            exclude_docs.remove(pmid)
+        # Remove from previous list if needed (type-safe across int/str PMIDs)
+        if prev_feedback == 'include':
+            include_docs = [doc for doc in include_docs if not _pmid_matches(doc, normalized_pmid)]
+        elif prev_feedback == 'exclude':
+            exclude_docs = [doc for doc in exclude_docs if not _pmid_matches(doc, normalized_pmid)]
         # elif prev_feedback == 'maybe' and pmid in maybe_docs:
         #     maybe_docs.remove(pmid)
 
         # Add to new list
-        if new_feedback == 'include' and pmid not in include_docs:
+        if new_feedback == 'include' and not any(_pmid_matches(doc, normalized_pmid) for doc in include_docs):
             include_docs.append(pmid)
-        elif new_feedback == 'exclude' and pmid not in exclude_docs:
+        elif new_feedback == 'exclude' and not any(_pmid_matches(doc, normalized_pmid) for doc in exclude_docs):
             exclude_docs.append(pmid)
         # elif new_feedback == 'maybe' and pmid not in maybe_docs:
         #     maybe_docs.append(pmid)
@@ -2067,6 +2127,49 @@ class UpdateSortingView(APIView):
             )
 
 
+def _get_results_studies(review_obj, up_to_current_page=False):
+    """Return studies for results/export views across page_based and study_centric structures."""
+    screening_pages = review_obj.screening_pages or {}
+
+    if review_obj.structure_type == 'page_based':
+        pages = screening_pages.get('pages', [])
+        if up_to_current_page:
+            current_page = review_obj.current_screening_page or 1
+            pages = pages[:min(current_page, len(pages))]
+        return [study for page in pages for study in page.get('studies', [])]
+
+    studies = screening_pages.get('studies', [])
+    sorting_config = getattr(review_obj, 'sorting_config', None) or {}
+    sorted_studies = sort_studies(
+        studies,
+        getattr(review_obj, 'ranking_method', 'original') or 'original',
+        sorting_config.get('sort_direction', 'asc'),
+        sorting_config.get('sort_field'),
+    )
+    if up_to_current_page:
+        current_page = review_obj.current_screening_page or 1
+        page_size = getattr(review_obj, 'show_docs_per_page', None) or 5
+        return sorted_studies[:max(0, current_page) * page_size]
+    return sorted_studies
+
+
+def _default_export_metadata():
+    return {
+        "format": "nbib",
+        "extension": ".nbib",
+        "mime_type": "application/nbib",
+    }
+
+
+def _resolve_export_metadata(user_id, review_obj):
+    """Resolve export format metadata from the uploaded corpus when available."""
+    try:
+        input_corpus_file = get_uploaded_file_path(user_id=user_id, corpus_id=review_obj.corpus.id)
+        return get_corpus_export_metadata(input_corpus_file)
+    except (AttributeError, FileNotFoundError, IndexError, OSError):
+        return _default_export_metadata()
+
+
 class ResultsCheckingPauseView(APIView):
     """API endpoint to get results data for the pause page view."""
     permission_classes = [IsAuthenticated]
@@ -2106,24 +2209,21 @@ class ResultsCheckingPauseView(APIView):
 
             # Get all studies up to the current page
             studies_data = []
-            screening_pages = review_obj.screening_pages
-            current_page = review_obj.current_screening_page or 1
+            for study in _get_results_studies(review_obj, up_to_current_page=True):
+                study_data = {
+                    'order': len(studies_data) + 1,
+                    'pmid': study.get('pmid', ''),
+                    'title': study.get('title', ''),
+                    'abstract': study.get('abstract', ''),
+                    'assessment': study.get('user_feedback') or 'unjudged'
+                }
+                studies_data.append(study_data)
 
-            # Process all pages up to the current page
-            for page_idx in range(min(current_page, len(screening_pages.get('pages', [])))):
-                page = screening_pages['pages'][page_idx]
-                for study in page.get('studies', []):
-                    study_data = {
-                        'order': len(studies_data) + 1,
-                        'pmid': study.get('pmid', ''),
-                        'title': study.get('title', ''),
-                        'abstract': study.get('abstract', ''),
-                        'assessment': study.get('user_feedback', 'unjudged')
-                    }
-                    studies_data.append(study_data)
-
-            # If export is requested, generate NBIB file
+            # If export is requested, generate citation export preserving source format
             export_url = None
+            export_content = None
+            export_filename = None
+            export_meta = None
             if export:
                 # For export, we need to filter the data server-side
                 if filter_type != 'all':
@@ -2135,11 +2235,13 @@ class ResultsCheckingPauseView(APIView):
                     # Get uploaded file path
                     pmids_to_export = set(str(pmid) for pmid in pmids_to_export)
                     input_ris_file = get_uploaded_file_path(user_id=request.user.id, corpus_id=review_obj.corpus.id)
+                    export_meta = get_corpus_export_metadata(input_ris_file)
 
                     # Export file name
                     formatted_date = now().strftime("%Y%m%d")
                     formatted_datetime = now().strftime("%Y%m%d-%H%M%S")
-                    output_file_name = f"{formatted_datetime}_{review_obj.name}_paused_{filter_type}.nbib"
+                    output_file_name = f"{formatted_datetime}_{review_obj.name}_paused_{filter_type}{export_meta['extension']}"
+                    export_filename = output_file_name
 
                     # Prepare export file paths
                     user_corpus_dir = os.path.join(settings.MOUNT_CORPUS_PATH, f"u{request.user.id:05d}", "corpus",
@@ -2208,22 +2310,29 @@ class ResultsCheckingPauseView(APIView):
                 "llm_exclude": n_llm_exclude
             }
 
+            if export_meta is None:
+                export_meta = _resolve_export_metadata(request.user.id, review_obj)
+
             # Prepare response
             response_data = {
                 "studies": studies_data,  # Send all data, let frontend handle filtering
                 "total_count": len(studies_data),
                 "filter_counts": filter_counts,
                 'dataset_name': review_obj.name,
-                'review_stats': review_stats
+                'review_stats': review_stats,
+                'export_format': export_meta['format'],
+                'export_mime_type': export_meta['mime_type'],
             }
 
             # Add export URL if applicable
             if export_url:
                 response_data["export_url"] = export_url
 
-            # Add export content if applicable
+            # Add export content and filename if applicable
             if export_content:
                 response_data["export_content"] = export_content
+            if export_filename:
+                response_data["export_filename"] = export_filename
 
             msg = f"Successfully retrieved paused results data"
             logger.info(msg)
@@ -2257,35 +2366,9 @@ class ResultsCheckingPauseView(APIView):
 
     def _extract_nbib_records(self, corpus_nbib_path, pmids_to_export, output_file):
         """
-        Extracts NBIB records from the original corpus based on the provided PMIDs.
+        Extracts NBIB or RIS records from the original corpus based on the provided IDs.
         """
-        export_records = []
-        current_record = []
-        record_pmid = None
-
-        with open(corpus_nbib_path, 'r') as infile:
-            for line in infile:
-                # Check if the line contains a PMID entry
-                if line.startswith("PMID- "):
-                    record_pmid = line.strip().split("PMID- ")[1]
-
-                # Accumulate the current NBIB entry
-                current_record.append(line)
-
-                # Check if we've reached the end of the current NBIB record
-                if line.strip() == "":
-                    if record_pmid in pmids_to_export:
-                        # If the current record's PMID matches one in our export list, store it
-                        export_records.append("".join(current_record))
-                    # Reset for the next record
-                    current_record = []
-                    record_pmid = None
-
-        # Write the extracted records to the output file
-        with open(output_file, 'w') as outfile:
-            for record in export_records:
-                outfile.write(record)
-                outfile.write("\n\n")  # Separate NBIB entries with two newlines
+        extract_corpus_records(corpus_nbib_path, pmids_to_export, output_file)
 
 
 class ResultsCheckingFinalView(APIView):
@@ -2325,24 +2408,23 @@ class ResultsCheckingFinalView(APIView):
             if review_obj.screening_status != 'finished':
                 raise ValueError("This API endpoint is only for completed reviews")
 
-            # Get all studies from all pages
+            # Get all studies across the review
             studies_data = []
-            screening_pages = review_obj.screening_pages
+            for study in _get_results_studies(review_obj, up_to_current_page=False):
+                study_data = {
+                    'order': len(studies_data) + 1,
+                    'pmid': study.get('pmid', ''),
+                    'title': study.get('title', ''),
+                    'abstract': study.get('abstract', ''),
+                    'assessment': study.get('user_feedback') or 'unjudged'
+                }
+                studies_data.append(study_data)
 
-            # Process all pages
-            for page in screening_pages.get('pages', []):
-                for study in page.get('studies', []):
-                    study_data = {
-                        'order': len(studies_data) + 1,
-                        'pmid': study.get('pmid', ''),
-                        'title': study.get('title', ''),
-                        'abstract': study.get('abstract', ''),
-                        'assessment': study.get('user_feedback', 'unjudged')
-                    }
-                    studies_data.append(study_data)
-
-            # If export is requested, generate NBIB file
+            # If export is requested, generate citation export preserving source format
             export_url = None
+            export_content = None
+            export_filename = None
+            export_meta = None
             if export:
                 # For export, we need to filter the data server-side
                 if filter_type != 'all':
@@ -2354,11 +2436,13 @@ class ResultsCheckingFinalView(APIView):
                     # Get uploaded file path
                     pmids_to_export = set(str(pmid) for pmid in pmids_to_export)
                     input_ris_file = get_uploaded_file_path(user_id=request.user.id, corpus_id=review_obj.corpus.id)
+                    export_meta = get_corpus_export_metadata(input_ris_file)
 
                     # Export file name
                     formatted_date = now().strftime("%Y%m%d")
                     formatted_datetime = now().strftime("%Y%m%d-%H%M%S")
-                    output_file_name = f"{formatted_datetime}_{review_obj.name}_final_{filter_type}.nbib"
+                    output_file_name = f"{formatted_datetime}_{review_obj.name}_final_{filter_type}{export_meta['extension']}"
+                    export_filename = output_file_name
 
                     # Prepare export file paths
                     user_corpus_dir = os.path.join(settings.MOUNT_CORPUS_PATH, f"u{request.user.id:05d}", "corpus",
@@ -2410,22 +2494,29 @@ class ResultsCheckingFinalView(APIView):
                 "inclusion_rate": f"{(included_count / max(total_count, 1) * 100):.1f}%"
             }
 
+            if export_meta is None:
+                export_meta = _resolve_export_metadata(request.user.id, review_obj)
+
             # Prepare response
             response_data = {
                 "studies": studies_data,  # Send all data, let frontend handle filtering
                 "total_count": total_count,
                 "filter_counts": filter_counts,
                 "statistics": review_stats,
-                'dataset_name': review_obj.name
+                'dataset_name': review_obj.name,
+                'export_format': export_meta['format'],
+                'export_mime_type': export_meta['mime_type'],
             }
 
             # Add export URL if applicable
             if export_url:
                 response_data["export_url"] = export_url
 
-            # Add export content if applicable
+            # Add export content and filename if applicable
             if export_content:
                 response_data["export_content"] = export_content
+            if export_filename:
+                response_data["export_filename"] = export_filename
 
             msg = f"Successfully retrieved final results data"
             logger.info(msg)
@@ -2459,36 +2550,9 @@ class ResultsCheckingFinalView(APIView):
 
     def _extract_nbib_records(self, corpus_nbib_path, pmids_to_export, output_file):
         """
-        Extracts NBIB records from the original corpus based on the provided PMIDs.
+        Extracts NBIB or RIS records from the original corpus based on the provided IDs.
         """
-        export_records = []
-        current_record = []
-        record_pmid = None
-
-        with open(corpus_nbib_path, 'r') as infile:
-            for line in infile:
-                # Check if the line contains a PMID entry
-                if line.startswith("PMID- "):
-                    record_pmid = line.strip().split("PMID- ")[1]
-
-                # Accumulate the current NBIB entry
-                current_record.append(line)
-
-                # Check if we've reached the end of the current NBIB record
-                if line.strip() == "":
-                    if record_pmid in pmids_to_export:
-                        # If the current record's PMID matches one in our export list, store it
-                        export_records.append("".join(current_record))
-
-                    # Reset for the next record
-                    current_record = []
-                    record_pmid = None
-
-        # Write the extracted records to the output file
-        with open(output_file, 'w') as outfile:
-            for record in export_records:
-                outfile.write(record)
-                outfile.write("\n\n")  # Separate NBIB entries with two newlines
+        extract_corpus_records(corpus_nbib_path, pmids_to_export, output_file)
 
 
 class PostReviewTableView(APIView):

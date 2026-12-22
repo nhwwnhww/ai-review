@@ -46,6 +46,8 @@
               :rowClass="getRowClass"
               show-gridlines
               class="custom-datatable"
+              @row-click="setCurrentStudyIndex($event.index)"
+              @row-select="setCurrentStudyIndex($event.index)"
             >
               <Column
                 selectionMode="multiple"
@@ -179,25 +181,14 @@
                     "
                     class="tw-flex tw-flex-col tw-justify-center tw-items-center tw-gap-2 tw-my-2"
                   >
-                    <p
+                    <div
                       v-if="
                         expandedAbstracts[
                           `${slotProps.data.pmid}_post_reviewer`
                         ]
                       "
-                      class="tw-leading-relaxed"
-                      :class="{
-                        'tw-line-clamp-5':
-                          !expandedAbstracts[
-                            `${slotProps.data.pmid}_post_reviewer`
-                          ],
-                      }"
-                      v-html="
-                        slotProps.data.post_reviewer_response.replace(
-                          /\n/g,
-                          '<br>'
-                        )
-                      "
+                      class="ai-markdown tw-leading-relaxed tw-text-left tw-w-full"
+                      v-html="renderMarkdown(slotProps.data.post_reviewer_response)"
                     />
                     <div
                       v-else
@@ -293,7 +284,7 @@
       @update:interaction-level="state.interactionLevel = $event"
       @p-i-c-o-extraction="coProcess('pico_extract')"
       @detailed-reasoning="coProcess('detail_reason')"
-      @chat="chatClient($event, state.studyIndex)"
+      @chat="handleChat"
     />
   </div>
 </template>
@@ -322,12 +313,13 @@ import { useRoute } from "vue-router";
 const route = useRoute();
 
 import { State } from "@/types/reviewer";
-import { DEFAULT_STATE } from "@/defaults/reviewer";
-const state = ref<State>(DEFAULT_STATE);
+import { DEFAULT_DOC, DEFAULT_STATE } from "@/defaults/reviewer";
+const state = ref<State>(structuredClone(DEFAULT_STATE));
 
 const selectedStudies = ref();
 
 import { toTitleCase } from "@/utils/string";
+import { renderMarkdown } from "@/utils/markdown";
 
 import { useReview } from "@/composables/review";
 const { coProcess, updateVisibleChat, chatClient } = useReview(state);
@@ -406,7 +398,7 @@ const updateReviewProgress = async () => {
 const postReview = ref<{
   data: {
     order: number;
-    pmid: number;
+    pmid: string | number;
     title: string;
     abstract: string;
     assessment: string;
@@ -414,6 +406,24 @@ const postReview = ref<{
   }[];
   dataset_name: string;
 }>();
+
+const setCurrentStudyIndex = (index?: number) => {
+  const total = postReview.value?.data?.length ?? 0;
+  if (typeof index === "number" && index >= 0 && index < total) {
+    state.value.studyIndex = index;
+  }
+};
+
+const handleChat = (inputMsg: string) => {
+  const currentRow = postReview.value?.data?.[state.value.studyIndex];
+  const pmid =
+    currentRow?.pmid !== undefined &&
+    currentRow?.pmid !== null &&
+    String(currentRow.pmid).length > 0
+      ? String(currentRow.pmid)
+      : undefined;
+  chatClient(inputMsg, state.value.studyIndex, pmid);
+};
 
 onMounted(async () => {
   try {
@@ -429,6 +439,30 @@ onMounted(async () => {
       getTokenHeader()
     );
     postReview.value = result.data;
+    const rows = result.data?.data ?? [];
+    if (rows.length > 0) {
+      state.value.docs = rows.map(
+        (row: {
+          pmid: string | number;
+          title: string;
+          abstract: string;
+          assessment: string;
+        }) => {
+          const userFeedback: "include" | "exclude" | null =
+            row.assessment === "include" || row.assessment === "exclude"
+              ? row.assessment
+              : null;
+          return {
+            ...structuredClone(DEFAULT_DOC),
+            pmid: String(row.pmid ?? ""),
+            title: row.title ?? "",
+            abstract: row.abstract ?? "",
+            user_feedback: userFeedback,
+          };
+        }
+      );
+      state.value.studyIndex = 0;
+    }
   } catch (error: unknown) {
     console.error(error);
 
@@ -445,7 +479,7 @@ onMounted(async () => {
   }
 });
 
-const postReviewResult = ref<number[]>([]);
+const postReviewResult = ref<(string | number)[]>([]);
 
 const applyPostReviewer = async () => {
   if (!selectedStudies.value || selectedStudies.value.length === 0) {

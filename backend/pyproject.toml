@@ -28,6 +28,7 @@ langchain-google-genai = "2.0.9"
 langchain-openai = "0.3.6"
 google-api-python-client = "^2.169.0"
 google-auth = "^2.40.1"
+google-genai = ">=1.0.0,<3.0.0"
 
 [tool.poetry.group.linux.dependencies]
 tevatron = "0.1.0"

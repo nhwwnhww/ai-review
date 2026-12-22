@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional, Union
 from pathlib import Path
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI
+from ai_review.llm import create_chat_model
 import json
 
 
@@ -53,7 +53,8 @@ def create_chat_prompt(prompt_data: Dict[str, str]) -> ChatPromptTemplate:
     """Create a ChatPromptTemplate from prompt data."""
     return ChatPromptTemplate.from_messages([
         ("system", prompt_data["system"]),
-        ("assistant", prompt_data["assistant"])
+        # The legacy JSON key holds the task request, not an assistant answer.
+        ("user", prompt_data["assistant"])
     ])
 
 
@@ -70,24 +71,7 @@ class ScreeningAPI:
             llm_config: LLM configuration (model, temperature, etc.)
         """
         self.prompt_loader = PromptLoader(prompt_dir)
-        # Initialize chat model
-        if 'text' in llm_config["response_format"]:
-            self.model = ChatOpenAI(
-                model=llm_config["model_name"],
-                temperature=llm_config["temperature"],
-                max_tokens=llm_config["max_tokens"],
-                streaming=llm_config.get("streaming", True),
-                api_key=llm_config["api_key"]
-            )
-        else:
-            self.model = ChatOpenAI(
-                model=llm_config["model_name"],
-                temperature=llm_config["temperature"],
-                max_tokens=llm_config["max_tokens"],
-                response_format=llm_config["response_format"],
-                streaming=llm_config.get("streaming", True),
-                api_key=llm_config["api_key"]
-            )
+        self.model = create_chat_model(llm_config)
 
     def screen_study(
             self,
@@ -140,4 +124,7 @@ class ScreeningAPI:
 
         # Create and invoke chain
         chain = chat_prompt | self.model
-        return chain.invoke(input_vars)
+        response = chain.invoke(input_vars)
+        if not isinstance(response.content, str) or not response.content.strip():
+            raise ValueError("LLM returned an empty response. Please retry the request.")
+        return response

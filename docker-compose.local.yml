@@ -1,0 +1,77 @@
+name: aireview-local
+
+x-backend: &backend
+  image: aireview-local-backend
+  working_dir: /app/backend/src
+  env_file: ./backend/src/.env.local
+  volumes:
+    - ./backend/src:/app/backend/src
+    - ./user-corpus:/app/backend/src/user-corpus
+  depends_on:
+    postgres_db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres_db:
+    image: postgres:16-bookworm
+    env_file: ./backend/src/.env.local
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    <<: *backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    command: [bash, -ec, 'mkdir -p logs user-corpus; python manage.py migrate --noinput; exec daphne -b 0.0.0.0 -p 8000 ai_review.asgi:application']
+    ports:
+      - '127.0.0.1:8000:8000'
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/admin/login/", timeout=3).read()']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: [celery, -A, ai_review.celery_worker, worker, --loglevel=info, --concurrency=1]
+    depends_on:
+      backend:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: aireview-local-frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.local
+    working_dir: /app/frontend
+    environment:
+      VITE_API_BASE_URL: /api
+      VITE_AUTH_TOKEN_KEY: token
+      API_PROXY_TARGET: http://backend:8000
+    ports:
+      - '127.0.0.1:4173:4173'
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

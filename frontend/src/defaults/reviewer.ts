@@ -35,6 +35,9 @@ export const DEFAULT_LLM_CONFIG = {
 };
 
 export const DEFAULT_STATE = {
+  pageIndex: 0,
+  totalPages: 0,
+  feedbackCounts: { total: 0, screened: 0 },
   initLoading: true,
   configLoading: true,
   datasetName: "",

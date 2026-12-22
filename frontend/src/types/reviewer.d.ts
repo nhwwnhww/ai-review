@@ -57,6 +57,9 @@ export interface ILLMParameters {
 }
 
 export interface State {
+  pageIndex: number;
+  totalPages: number;
+  feedbackCounts: { total: number; screened: number };
   initLoading: boolean;
   configLoading: boolean;
   datasetName: string;

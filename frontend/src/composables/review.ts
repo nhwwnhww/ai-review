@@ -1,6 +1,6 @@
 import { ref, nextTick, Ref } from "vue";
 import axios, { AxiosError } from "axios";
-import { getTokenHeader } from "@/utils/auth";
+import { getAuthToken, getTokenHeader } from "@/utils/auth";
 import { useToast } from "@/composables/toast";
 import { useError } from "@/composables/error";
 import { IDoc } from "@/types/reviewer";
@@ -10,6 +10,9 @@ import { accountAuthStore } from "@/stores/auth";
 
 export function useReview(
   state: Ref<{
+    pageIndex: number;
+    totalPages: number;
+    feedbackCounts: { total: number; screened: number };
     datasetName: string;
     docs: IDoc[];
     studyIndex: number;
@@ -24,7 +27,7 @@ export function useReview(
   const route = useRoute();
   const previousStudyIndex = ref<number>(-1);
 
-  const getStudies = async () => {
+  const getStudies = async (pageIndex?: number) => {
     try {
       const headers = {
         "Content-Type": "multipart/form-data",
@@ -32,13 +35,22 @@ export function useReview(
       };
       const formData = new FormData();
       formData.append("review_id", String(route.params.id));
-      formData.append("page_index", "0");
+      if (pageIndex !== undefined) formData.append("page_index", String(pageIndex));
 
       const result = await axios.post("review/study_cards", formData, headers);
       state.value.datasetName = result.data.data.dataset_name;
       state.value.docs = result.data.data.studies;
+      state.value.pageIndex = result.data.data.pagination.current_page;
+      state.value.totalPages = result.data.data.pagination.total_pages;
+      state.value.feedbackCounts = result.data.data.feedback_counts;
+      state.value.studyIndex = 0;
+      state.value.coResponse = [];
+      state.value.preResponse = [];
+      previousStudyIndex.value = -1;
+      return true;
     } catch (error) {
       handleError(error, "Cannot Fetch Review Data");
+      return false;
     }
   };
 
@@ -46,6 +58,7 @@ export function useReview(
     task: "ask_ai" | "pico_extract" | "detail_reason"
   ) => {
     const responseKey = Date.now();
+    const studyIndex = state.value.studyIndex;
 
     if (
       state.value.coResponse.length > 0 &&
@@ -63,7 +76,14 @@ export function useReview(
       llmResponse: "",
     });
 
-    const result = await llmProcess(task);
+    let result: string;
+    try {
+      result = await llmProcess(task);
+    } catch (error) {
+      result = error instanceof AxiosError
+        ? getResponseErrorMessage(error).message
+        : error instanceof Error ? error.message : "Unable to get an AI response. Please retry.";
+    }
     const responseIndex = state.value.coResponse.findIndex(
       (item) => item.key === responseKey
     );
@@ -71,7 +91,7 @@ export function useReview(
     if (responseIndex !== -1) {
       state.value.coResponse[responseIndex] = {
         key: responseKey,
-        studyIndex: state.value.studyIndex,
+        studyIndex,
         task,
         isLoading: false,
         llmResponse: result,
@@ -89,16 +109,23 @@ export function useReview(
       };
       const formData = new FormData();
       formData.append("review_id", String(route.params.id));
-      formData.append("page_index", "0");
+      formData.append("page_index", String(state.value.pageIndex));
       formData.append("study_index", String(state.value.studyIndex));
+      const doc = state.value.docs[state.value.studyIndex];
+      if (doc) formData.append("pmid", doc.pmid);
       formData.append("task", task);
 
       const result = await axios.post("review/llm_process", formData, headers);
-      return task === "pre"
+      const response = task === "pre"
         ? result.data.data.responses
         : result.data.data.llm_response;
+      if (task !== "pre" && (typeof response !== "string" || !response.trim())) {
+        throw new Error("The model returned an empty response. Please retry.");
+      }
+      return response;
     } catch (error) {
       handleError(error, "Cannot Process LLM");
+      throw error;
     }
   };
 
@@ -106,20 +133,25 @@ export function useReview(
     studyIndex: number,
     userFeedback: "include" | "exclude" | null
   ) => {
+    const doc = state.value.docs[studyIndex];
+    if (!doc || doc.feedbackLoading) return;
     try {
       const body = {
         review_id: String(route.params.id),
-        page_index: 0,
+        pmid: doc.pmid,
+        page_index: state.value.pageIndex,
         study_index: studyIndex,
         feedback: userFeedback,
       };
 
-      state.value.docs[studyIndex].feedbackLoading = true;
+      doc.feedbackLoading = true;
 
       await axios.post("/review/user_feedback", body, getTokenHeader());
 
       // Update the local state to reflect the feedback
-      state.value.docs[studyIndex].user_feedback = userFeedback;
+      if (!doc.user_feedback && userFeedback) state.value.feedbackCounts.screened += 1;
+      if (doc.user_feedback && !userFeedback) state.value.feedbackCounts.screened -= 1;
+      doc.user_feedback = userFeedback;
 
       showToast(
         "success",
@@ -128,7 +160,7 @@ export function useReview(
     } catch (error) {
       handleError(error, "Cannot Give Feedback");
     } finally {
-      state.value.docs[studyIndex].feedbackLoading = false;
+      doc.feedbackLoading = false;
     }
   };
 
@@ -176,17 +208,49 @@ export function useReview(
 
   const isAllFeedbackTrue = (): boolean => {
     return (
-      state.value.docs.every((doc) => !!doc.user_feedback) &&
+      state.value.feedbackCounts.total > 0 &&
+      state.value.feedbackCounts.screened === state.value.feedbackCounts.total &&
       state.value.docs.every((doc) => !doc.feedbackLoading)
     );
   };
 
-  const chatClient = (inputMsg: string, studyIndex: number) => {
+  const chatClient = (
+    inputMsg: string,
+    studyIndex: number,
+    pmid?: string | number
+  ) => {
     try {
+      const token = getAuthToken();
+      if (!token) return;
       const userId = Number(accountAuthStore.id);
       const reviewId = Number(route.params.id);
-      const uri = `wss://aireview.ielab.io/api/ws/chat/${userId}/${reviewId}/?page_index=0&study_index=${studyIndex}`;
-      const websocket = new WebSocket(uri);
+      const uri = new URL(
+        `${import.meta.env.VITE_CHAT_BASE_URL || import.meta.env.VITE_API_BASE_URL || "/api"}/ws/chat/${userId}/${reviewId}/`,
+        window.location.origin
+      );
+      if (uri.protocol === "https:") {
+        uri.protocol = "wss:";
+      } else if (uri.protocol === "http:") {
+        uri.protocol = "ws:";
+      }
+      const doc = state.value.docs[studyIndex];
+      const resolvedPmid =
+        pmid !== undefined && pmid !== null && String(pmid).length > 0
+          ? pmid
+          : doc?.pmid;
+      const params = new URLSearchParams({
+        page_index: String(state.value.pageIndex),
+        study_index: String(studyIndex),
+      });
+      if (
+        resolvedPmid !== undefined &&
+        resolvedPmid !== null &&
+        String(resolvedPmid).length > 0
+      ) {
+        params.set("pmid", String(resolvedPmid));
+      }
+      uri.search = params.toString();
+      const websocket = new WebSocket(uri, ["aireview.chat", `auth.${token}`]);
       const responseKey = Date.now();
       let accumulatedResponse = "";
 

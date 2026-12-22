@@ -199,8 +199,8 @@ LOGGING = {
 }
 
 # Local storage coupus real path
-REAL_CORPUS_PATH = "/opt/temp-ai-review/user-corpus"
-MOUNT_CORPUS_PATH = "/app/backend/src/user-corpus"
+REAL_CORPUS_PATH = env("REAL_CORPUS_PATH", default="/opt/temp-ai-review/user-corpus")
+MOUNT_CORPUS_PATH = env("MOUNT_CORPUS_PATH", default="/app/backend/src/user-corpus")
 
 # Bypass external service
 BYPASS_EXTERNAL_SERVICE = env('BYPASS_EXTERNAL_SERVICE')
@@ -225,5 +225,5 @@ BYPASS_EXTERNAL_SERVICE = env('BYPASS_EXTERNAL_SERVICE')
 # RABBITMQ_DEFAULT_PASS = env('RABBITMQ_DEFAULT_PASS')
 
 # API Keys
-OPENAI_API_KEY = env("OPENAI_API_KEY")
-GEMINI_API_KEY = env("GEMINI_API_KEY")
+OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
+GEMINI_API_KEY = env("GEMINI_API_KEY", default="")

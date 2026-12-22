@@ -67,9 +67,12 @@
 
             <div
               v-else
-              class="tw-p-3 tw-leading-relaxed tw-rounded-xl tw-shadow tw-w-fit tw-bg-primary-50"
+              class="tw-p-3.5 tw-leading-relaxed tw-rounded-xl tw-shadow tw-w-fit tw-max-w-full tw-bg-primary-50 tw-overflow-hidden"
             >
-              <p v-html="response.llmResponse.replace(/\n/g, '<br>')" />
+              <div
+                class="ai-markdown"
+                v-html="renderMarkdown(response.llmResponse)"
+              />
             </div>
           </div>
         </div>
@@ -155,6 +158,7 @@ import Button from "primevue/button";
 
 import { ILLMConfig } from "@/types/reviewer";
 import { ICoResponse } from "@/types/response";
+import { renderMarkdown } from "@/utils/markdown";
 
 import { useRoute } from "vue-router";
 const route = useRoute();

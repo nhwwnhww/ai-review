@@ -1,6 +1,7 @@
 <template>
   <Dialog
-    v-model:visible="props.visible"
+    :visible="props.visible"
+    @update:visible="emit('update:visible')"
     modal
     :pt="{ content: 'tw-py-0' }"
     class="tw-w-1/2"

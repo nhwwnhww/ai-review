@@ -2,8 +2,6 @@
 import os, logging, hashlib, nbib, json, math, uuid
 from time import sleep
 from datetime import datetime, timezone
-from django.core.files.storage import default_storage
-from django.core.files.base import ContentFile
 from django.utils.text import get_valid_filename
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -15,6 +13,10 @@ from account.models import User
 from review.models import Corpus
 
 logger = logging.getLogger(__name__)
+
+RIS_TAG_RE = re.compile(r"^([A-Z0-9]{2})\s{1,2}-(?:\s(.*))?$")
+NBIB_PMID_RE = re.compile(r"^PMID-\s*")
+RIS_TY_RE = re.compile(r"^TY\s{1,2}-")
 
 
 # functions
@@ -58,16 +60,20 @@ def validate_upload_file(format_user_id: int, nbib_file: str):
         @param      format_user_id      string      An user id who upload the file.
         @param      nbib_file           string      A dataset file.
     """
+    if nbib_file is None:
+        raise ValueError("No file uploaded.")
+
     # Get file extension
-    file_extension = nbib_file.name.split(".")[-1]
+    file_extension = nbib_file.name.rsplit(".", 1)[-1].lower() if "." in nbib_file.name else ""
 
-    # Real corpus path
-    real_corpus_path = os.path.join(settings.MOUNT_CORPUS_PATH, format_user_id, "temp", nbib_file.name)
-
-    # Validate .nbib file
-    if not (file_extension in ["nbib", "ris"]):
+    # Validate .nbib or .ris file
+    if file_extension not in ["nbib", "ris"]:
         raise ValueError(
             f"Invalid file format: .{file_extension}. Please upload a file with a .nbib or .ris extension.")
+
+    # Real corpus path (matching save_temp_file's sanitized filename)
+    safe_filename = get_valid_filename(nbib_file.name)
+    real_corpus_path = os.path.join(settings.MOUNT_CORPUS_PATH, format_user_id, "temp", safe_filename)
 
     # Validate duplicate file (in temp)
     if os.path.exists(real_corpus_path):
@@ -77,11 +83,16 @@ def validate_upload_file(format_user_id: int, nbib_file: str):
 
 def validate_unique_pmid(corpus_path: str):
     seen_pmids = set()
-    with open(corpus_path, 'r') as infile:
+    with open(corpus_path, 'r', encoding='utf-8') as infile:
         corpus_data = json.load(infile)
+
+        if not corpus_data:
+            raise ValueError("Uploaded file contains no valid records.")
 
         for study in corpus_data:
             pmid = study.get('pmid')
+            if not pmid:
+                raise ValueError("Uploaded file contains a study with missing pmid.")
             if pmid in seen_pmids:
                 raise ValueError(f"Uploaded file has duplicated pmid: {pmid}")
             seen_pmids.add(pmid)
@@ -89,7 +100,7 @@ def validate_unique_pmid(corpus_path: str):
 
 def save_temp_file(user: object, format_user_id: str, format_corpus_id: str, nbib_file: str):
     """
-    Save upload .nbib file.
+    Save upload .nbib or .ris file.
         @param      user                object      An user's who upload the file.
         @param      format_user_id      string      Format user id.
         @param      format_corpus_id    string      Format corpus id.
@@ -97,7 +108,9 @@ def save_temp_file(user: object, format_user_id: str, format_corpus_id: str, nbi
     """
     # Sanitize the filename to prevent directory traversal
     safe_filename = get_valid_filename(nbib_file.name)
-    save_path = os.path.join("user-corpus", format_user_id, "temp", safe_filename)
+    temp_dir = os.path.join(settings.MOUNT_CORPUS_PATH, format_user_id, "temp")
+    os.makedirs(temp_dir, exist_ok=True)
+    save_path = os.path.join(temp_dir, safe_filename)
 
     # path to save corpus.json file
     save_corpus_path = os.path.join(settings.MOUNT_CORPUS_PATH, format_user_id, "corpus", format_corpus_id)
@@ -109,7 +122,12 @@ def save_temp_file(user: object, format_user_id: str, format_corpus_id: str, nbi
     os.makedirs(upload_folder, exist_ok=True)
 
     # Save file into local storage
-    default_storage.save(save_path, ContentFile(nbib_file.read()))
+    with open(save_path, "wb") as destination:
+        if hasattr(nbib_file, "chunks"):
+            for chunk in nbib_file.chunks():
+                destination.write(chunk)
+        else:
+            destination.write(nbib_file.read())
 
     return save_path, save_corpus_filename, upload_folder
 
@@ -473,55 +491,247 @@ parse the nbib file and store in the database
 """
 
 
+def _read_text_lines(file_path: str) -> list[str]:
+    """Read text lines as UTF-8 (handling BOM), falling back to latin-1."""
+    try:
+        with open(file_path, "r", encoding="utf-8-sig") as infile:
+            return infile.readlines()
+    except UnicodeDecodeError:
+        with open(file_path, "r", encoding="latin-1") as infile:
+            return infile.readlines()
+
+
+def _is_ris_content(file_path: str) -> bool:
+    """Detect whether a corpus file uses RIS syntax rather than NBIB."""
+    non_empty_seen = 0
+    for line in _read_text_lines(file_path):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if NBIB_PMID_RE.match(stripped):
+            return False
+        if RIS_TY_RE.match(stripped):
+            return True
+        non_empty_seen += 1
+        if non_empty_seen >= 50:
+            break
+    return False
+
+
+def get_corpus_export_metadata(corpus_path: str) -> Dict[str, str]:
+    """Return export format, file extension, and MIME type matching the source corpus."""
+    if _is_ris_content(corpus_path):
+        return {
+            "format": "ris",
+            "extension": ".ris",
+            "mime_type": "application/x-research-info-systems",
+        }
+    return {
+        "format": "nbib",
+        "extension": ".nbib",
+        "mime_type": "application/nbib",
+    }
+
+
+MAX_STUDY_PMID_LENGTH = 255
+
+
+def _bound_study_pmid(identifier: str, max_length: int = MAX_STUDY_PMID_LENGTH) -> str:
+    """Keep a study identifier within the DB column limit using a deterministic hash if needed."""
+    if len(identifier) <= max_length:
+        return identifier
+    digest = hashlib.blake2s(identifier.encode("utf-8"), digest_size=12).hexdigest()
+    return f"ris_{digest}"
+
+
+def _resolve_ris_pmid(tags: Dict[str, list[str]], record_index: int) -> str:
+    """Resolve a stable unique identifier for a parsed RIS record."""
+    for tag in ("ID", "AN", "PM", "DO"):
+        for val in tags.get(tag, []):
+            stripped = val.strip()
+            if stripped:
+                return _bound_study_pmid(stripped)
+    return f"ris_{record_index}"
+
+
+def _parse_ris_records(file_path: str) -> list[tuple[Dict[str, list[str]], list[str]]]:
+    """Parse a RIS file into (tag_map, raw_lines) pairs."""
+    records: list[tuple[Dict[str, list[str]], list[str]]] = []
+    tags: Dict[str, list[str]] = {}
+    raw_lines: list[str] = []
+    last_tag: Optional[str] = None
+    in_record = False
+
+    for line in _read_text_lines(file_path):
+        stripped_line = line.rstrip("\r\n")
+        match = RIS_TAG_RE.match(stripped_line)
+        if match:
+            tag = match.group(1)
+            val = (match.group(2) or "").strip()
+
+            if tag == "TY":
+                if in_record and tags:
+                    records.append((tags, raw_lines))
+                tags = {"TY": [val]}
+                raw_lines = [line]
+                last_tag = "TY"
+                in_record = True
+                continue
+
+            if not in_record:
+                continue
+
+            raw_lines.append(line)
+            if tag == "ER":
+                records.append((tags, raw_lines))
+                tags = {}
+                raw_lines = []
+                last_tag = None
+                in_record = False
+            else:
+                tags.setdefault(tag, []).append(val)
+                last_tag = tag
+        elif in_record:
+            raw_lines.append(line)
+            continuation = stripped_line.strip()
+            if continuation and last_tag and tags.get(last_tag):
+                if tags[last_tag][-1]:
+                    tags[last_tag][-1] = f"{tags[last_tag][-1]} {continuation}"
+                else:
+                    tags[last_tag][-1] = continuation
+
+    if in_record and tags:
+        records.append((tags, raw_lines))
+
+    return records
+
+
+def _first_ris_joined_tag(tags: Dict[str, list[str]], candidate_tags: tuple[str, ...]) -> str:
+    """Return joined non-empty values for the first matching RIS tag."""
+    for tag in candidate_tags:
+        values = [v.strip() for v in tags.get(tag, []) if v.strip()]
+        if values:
+            return " ".join(values)
+    return ""
+
+
+def _parse_ris_corpus(file_path: str) -> list[dict]:
+    """Convert RIS records into the corpus.json study schema."""
+    entries = []
+    for record_index, (tags, _) in enumerate(_parse_ris_records(file_path), start=1):
+        pmid = _resolve_ris_pmid(tags, record_index)
+        title = _first_ris_joined_tag(tags, ("TI", "T1", "CT", "ST"))
+        abstract = _first_ris_joined_tag(tags, ("AB", "N2"))
+
+        author_names: list[str] = []
+        for tag in ("AU", "A1", "A2"):
+            values = [v.strip() for v in tags.get(tag, []) if v.strip()]
+            if values:
+                author_names = values
+                break
+
+        authors = [{"author_abbreviated": name, "name": name} for name in author_names]
+        entries.append({
+            "pmid": pmid,
+            "title": title,
+            "abstract": abstract,
+            "authors": authors,
+        })
+    return entries
+
+
 def parse_corpus(corpus_nbib_path: str, corpus_file: str = 'corpus.json') -> json:
     """
-    Parse a corpus from a nbib file and extract specific fields into a JSON format.
+    Parse a corpus from a nbib or ris file and extract specific fields into a JSON format.
 
     Args:
-        corpus_nbib_path (str): Path to the corpus text in nbib format.
+        corpus_nbib_path (str): Path to the corpus text in nbib or ris format.
         corpus_file (str): Output file path for the resulting JSON file (default is 'corpus.json').
     """
     output_name = corpus_file
-    keep_fields = ['pubmed_id', 'title', 'abstract', 'authors']
-    refs = nbib.read_file(corpus_nbib_path)
+    if _is_ris_content(corpus_nbib_path):
+        filtered_entries = _parse_ris_corpus(corpus_nbib_path)
+    else:
+        keep_fields = ['pubmed_id', 'title', 'abstract', 'authors']
+        refs = nbib.read_file(corpus_nbib_path)
 
-    # first_entry = refs[0]
-    filtered_entries = []
+        filtered_entries = []
 
-    for study in refs:
-        filtered = {field: study.get(field, "") for field in keep_fields}
+        for study in refs:
+            filtered = {field: study.get(field, "") for field in keep_fields}
 
-        if 'pubmed_id' in filtered:
-            filtered['pmid'] = filtered.pop('pubmed_id')
+            if 'pubmed_id' in filtered:
+                filtered['pmid'] = filtered.pop('pubmed_id')
 
-        filtered_entries.append(filtered)
+            filtered_entries.append(filtered)
 
-    with open(output_name, 'w') as f:
+    with open(output_name, 'w', encoding='utf-8') as f:
         json.dump(filtered_entries, f, indent=4)
 
 
 def preview_corpus(corpus_nbib_path: str, n_entries: int):
     """
-    Extract the first N entries from the corpus nbib file for preview.
+    Extract the first N entries from the corpus nbib or ris file for preview.
 
     Returns:
         entries: list of first N entries.
     """
-    current_entry = []
-    entries = []
-    with open(corpus_nbib_path, 'r') as infile:
-        for line in infile:
-            current_entry.append(line)
+    if _is_ris_content(corpus_nbib_path):
+        entries = ["".join(raw_lines) for _, raw_lines in _parse_ris_records(corpus_nbib_path)[:n_entries]]
+    else:
+        current_entry = []
+        entries = []
+        for line in _read_text_lines(corpus_nbib_path):
+            if line.strip() == "":
+                if current_entry:
+                    entries.append("".join(current_entry))
+                    current_entry = []
+                    if len(entries) >= n_entries:
+                        break
+            else:
+                current_entry.append(line)
+
+        if current_entry and len(entries) < n_entries:
+            entries.append("".join(current_entry))
+
+    if not entries:
+        raise ValueError("Uploaded file contains no valid records.")
+
+    return entries[:n_entries]
+
+
+def extract_corpus_records(corpus_path: str, pmids_to_export: set, output_file: str):
+    """
+    Extract NBIB or RIS records matching pmids_to_export and write them to output_file.
+    """
+    export_records = []
+    if _is_ris_content(corpus_path):
+        for record_index, (tags, raw_lines) in enumerate(_parse_ris_records(corpus_path), start=1):
+            if _resolve_ris_pmid(tags, record_index) in pmids_to_export:
+                export_records.append("".join(raw_lines).rstrip("\r\n"))
+    else:
+        current_record = []
+        record_pmid = None
+        for line in _read_text_lines(corpus_path):
+            if line.startswith("PMID- "):
+                record_pmid = line.strip().split("PMID- ", 1)[1].strip()
 
             if line.strip() == "":
-                entries.append("".join(current_entry))
-                current_entry = []
+                if current_record:
+                    if record_pmid in pmids_to_export:
+                        export_records.append("".join(current_record).rstrip("\r\n"))
+                    current_record = []
+                    record_pmid = None
+            else:
+                current_record.append(line)
 
-                if len(entries) > n_entries:
-                    break
-    print(entries[n_entries])
+        if current_record and record_pmid in pmids_to_export:
+            export_records.append("".join(current_record).rstrip("\r\n"))
 
-    return entries
+    with open(output_file, 'w', encoding='utf-8') as outfile:
+        if export_records:
+            outfile.write("\n\n".join(export_records))
+            outfile.write("\n\n")
 
 
 def corpus_converter(corpus_path: str):
@@ -584,11 +794,20 @@ def get_review(request, review_id):
     })
 
 
+def _format_abbreviated_authors(authors) -> str:
+    """Format an authors list or string into a comma-separated string."""
+    if isinstance(authors, list):
+        abbr_authors_list = [
+            i.get("author_abbreviated", i.get("name", "")) if isinstance(i, dict) else str(i)
+            for i in authors
+        ]
+        return ", ".join(abbr_authors_list)
+    return authors or ""
+
+
 def get_study_template(pmid, title, authors, abstract):
     """Creates a template for each study with dynamic LLM responses based on configuration."""
-    # Extract and format the list of abbreviated author names
-    abbr_authors_list = [i["author_abbreviated"] for i in authors]
-    abbreviated_authors = ", ".join(abbr_authors_list)
+    abbreviated_authors = _format_abbreviated_authors(authors)
     return {
         "pmid": pmid,
         "title": title,
@@ -628,12 +847,7 @@ def get_screening_template():
 
 def get_page_based_study_template(pmid, title, authors, abstract):
     """Creates a template for page-based structure"""
-    # Extract and format the list of abbreviated author names
-    if isinstance(authors, list):
-        abbr_authors_list = [i.get("author_abbreviated", i.get("name", "")) for i in authors]
-        abbreviated_authors = ", ".join(abbr_authors_list)
-    else:
-        abbreviated_authors = authors
+    abbreviated_authors = _format_abbreviated_authors(authors)
 
     return {
         "pmid": pmid,
@@ -649,12 +863,7 @@ def get_page_based_study_template(pmid, title, authors, abstract):
 
 def get_study_centric_template(pmid, title, authors, abstract):
     """Creates a template for study-centric structure with a unique study_id"""
-    # Extract and format the list of abbreviated author names
-    if isinstance(authors, list):
-        abbr_authors_list = [i.get("author_abbreviated", i.get("name", "")) for i in authors]
-        abbreviated_authors = ", ".join(abbr_authors_list)
-    else:
-        abbreviated_authors = authors
+    abbreviated_authors = _format_abbreviated_authors(authors)
 
     return {
         "study_id": pmid,  # Using PMID as the unique identifier

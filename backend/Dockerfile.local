@@ -1,0 +1,15 @@
+FROM python:3.11-slim-bookworm AS dependencies
+WORKDIR /dependencies
+RUN pip install --no-cache-dir poetry==1.8.3
+COPY pyproject.toml poetry.lock ./
+# Dense retrieval is not used by this app. Its legacy FAISS wheel is x86-only.
+RUN poetry export --only main --without-hashes -o requirements.txt \
+    && sed -i '/^faiss-cpu==/d' requirements.txt
+
+FROM python:3.11-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dependencies /dependencies/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+WORKDIR /app/backend/src

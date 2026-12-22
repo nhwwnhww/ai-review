@@ -71,12 +71,14 @@
                   outlined
                   icon="pi pi-file-export"
                   label="Export selected"
+                  :loading="exportLoading"
+                  :disabled="exportLoading"
                   :pt="{
                     root: 'tw-bg-white hover:tw-opacity-75 tw-transition-all',
                   }"
                   @click="exportToNBIB()"
                 />
-                <span>as .nbib</span>
+                <span>as .{{ exportFormat }}</span>
               </div>
               <div class="tw-items-center tw-flex tw-gap-2">
                 <Button
@@ -309,7 +311,8 @@ const statistics = ref<{
   inclusion_rate: number;
   unjudged: number;
 }>();
-const exportContent = ref<String>();
+const exportLoading = ref(false);
+const exportFormat = ref<string>("nbib");
 const filterCounts = ref<{
   all: number;
   exclude: number;
@@ -331,7 +334,7 @@ const init = async () => {
     setLoading(true);
     const body = {
       review_id: route.params.id,
-      export: true,
+      export: false,
       filter_type: "all",
     };
     const result = await axios.post(
@@ -343,9 +346,11 @@ const init = async () => {
 
     datasetName.value = result.data.data.dataset_name;
     statistics.value = result.data.data.statistics;
-    exportContent.value = result.data.data.export_content;
     filterCounts.value = result.data.data.filter_counts;
     studies.value = result.data.data.studies;
+    if (result.data.data.export_format) {
+      exportFormat.value = result.data.data.export_format;
+    }
     if (studies.value) {
       studies.value.forEach((study) => {
         expandedAbstracts.value[study.pmid as number] = false;
@@ -371,17 +376,44 @@ const getRowClass = (data: any) => {
   return data.assessment === "exclude" ? "tw-bg-red-50" : "tw-bg-green-50";
 };
 
-function exportToNBIB(filename = "citation.nbib") {
-  const blob = new Blob([String(exportContent.value)], {
-    type: "application/nbib",
-  });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(link.href);
+async function exportToNBIB() {
+  if (exportLoading.value) return;
+  exportLoading.value = true;
+  try {
+    const filterType = filters.value.all ? "all" : filters.value.include ? "include" : "exclude";
+    const result = await axios.post(
+      "review/results_checking_final",
+      { review_id: route.params.id, export: true, filter_type: filterType },
+      getTokenHeader()
+    );
+    const content: unknown = result.data.data.export_content;
+    if (typeof content !== "string" || !content.trim()) {
+      throw new Error("No records are available for the selected filter.");
+    }
+    const format: string = result.data.data.export_format || exportFormat.value || "nbib";
+    const mimeType: string =
+      result.data.data.export_mime_type ||
+      (format === "ris" ? "application/x-research-info-systems" : "application/nbib");
+    const filename: string = result.data.data.export_filename || `citation.${format}`;
+    exportFormat.value = format;
+    const blob = new Blob([content], { type: mimeType });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
+  } catch (error) {
+    if (error instanceof AxiosError) {
+      const e = getResponseErrorMessage(error);
+      showToast("error", "Cannot Export Studies", e.message);
+    } else {
+      showToast("error", "Cannot Export Studies", error instanceof Error ? error.message : "An error occurred");
+    }
+  } finally {
+    exportLoading.value = false;
+  }
 }
 
 onMounted(async () => {

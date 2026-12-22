@@ -4,7 +4,7 @@ import { getAccountInfo } from "@/utils/auth";
 import { accountAuthStore } from "./stores/auth";
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: "/",
